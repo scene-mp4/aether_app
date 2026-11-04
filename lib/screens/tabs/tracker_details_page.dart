@@ -360,6 +360,7 @@ class _TrackerDetailsPageState extends State<TrackerDetailsPage> {
   }
 
   // ── Top header ─────────────────────────────────────────────────────────────
+ // ── Top header ─────────────────────────────────────────────────────────────
   Widget _buildTopHeader(
     BuildContext context, {
     required int    iaqi,
@@ -383,16 +384,29 @@ class _TrackerDetailsPageState extends State<TrackerDetailsPage> {
               constraints: const BoxConstraints(),
             ),
             const SizedBox(width: 12),
-            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(widget.trackerName,
-                  style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white)),
-              Text(widget.location,
-                  style: const TextStyle(
-                      fontSize: 12, color: Colors.white70)),
-            ]),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.trackerName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white),
+                  ),
+                  Text(
+                    widget.location,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 12, color: Colors.white70),
+                  ),
+                ],
+              ),
+            ),
           ]),
           const SizedBox(height: 16),
           Container(
@@ -404,46 +418,61 @@ class _TrackerDetailsPageState extends State<TrackerDetailsPage> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text("Air Quality Index (AQI)",
-                      style: TextStyle(color: Colors.white70, fontSize: 12)),
-                  const SizedBox(height: 4),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('$iaqi',
-                          style: const TextStyle(
-                              fontSize: 36,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white)),
-                      const SizedBox(width: 8),
-                      Text('— $aqiLabel',
-                          style: const TextStyle(
-                              fontSize: 16,
-                              color: Colors.white,
-                              fontWeight: FontWeight.w500)),
+                      const Text("Air Quality Index (AQI)",
+                          style: TextStyle(color: Colors.white70, fontSize: 12)),
+                      const SizedBox(height: 4),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text('$iaqi',
+                              style: const TextStyle(
+                                  fontSize: 36,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '— $aqiLabel',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 16,
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
-                ]),
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                        color: aqiColor,
-                        borderRadius: BorderRadius.circular(20)),
-                    child: Text(safeLabel,
+                ),
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                          color: aqiColor,
+                          borderRadius: BorderRadius.circular(20)),
+                      child: Text(safeLabel,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12)),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(updatedAt,
                         style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12)),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(updatedAt,
-                      style: const TextStyle(
-                          color: Colors.white70, fontSize: 10)),
-                ]),
+                            color: Colors.white70, fontSize: 10)),
+                  ],
+                ),
               ],
             ),
           ),
