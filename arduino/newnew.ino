@@ -98,6 +98,15 @@ void SysProvEvent(arduino_event_t *sys_event) {
 }
 
 // PMS5003
+const int PMS_HISTORY      = 7;
+const int PMS_FIELD_OFFSET = 10;
+const int PMS_MAX_VALID    = 1000;
+
+int  pmsHistory[3][PMS_HISTORY];
+int  pmsHistCount = 0;
+int  pmsHistIdx   = 0;
+unsigned long lastPmsFrameMs = 0;
+
 const int PMS_PM1_0 = 0;
 const int PMS_PM2_5 = 1;
 const int PMS_PM10  = 2;
@@ -105,31 +114,54 @@ const int PMS_PM10  = 2;
 int  pmsValues[3] = { -1, -1, -1 };
 bool pmsValid     = false;
 
-bool readPMS5003(int values[], bool &valid) {
-  while (pmsSerial.available() >= 32) {
-    if (pmsSerial.peek() == 0x42) {
-      pmsSerial.read();
-      if (pmsSerial.peek() == 0x4D) {
-        pmsSerial.read();
-        byte buf[30];
-        for (int i = 0; i < 30; i++) buf[i] = pmsSerial.read();
-
-        int checksum = 0x42 + 0x4D;
-        for (int i = 0; i < 28; i++) checksum += buf[i];
-        int receivedChecksum = (buf[28] << 8) | buf[29];
-
-        if (checksum == receivedChecksum) {
-          values[PMS_PM1_0] = (buf[4] << 8) | buf[5];
-          values[PMS_PM2_5] = (buf[6] << 8) | buf[7];
-          values[PMS_PM10]  = (buf[8] << 8) | buf[9];
-          valid = true;
-          return true;
-        }
-      }
-    }
-    pmsSerial.read();
+int medianOf(const int *src, int n) {
+  int tmp[PMS_HISTORY];
+  for (int i = 0; i < n; i++) tmp[i] = src[i];
+  for (int i = 1; i < n; i++) {
+    int key = tmp[i], j = i - 1;
+    while (j >= 0 && tmp[j] > key) { tmp[j + 1] = tmp[j]; j--; }
+    tmp[j + 1] = key;
   }
-  return false;
+  return tmp[n / 2];
+}
+
+void pollPMS5003() {
+  static uint8_t frame[32];
+  static int pos = 0;
+
+  while (pmsSerial.available()) {
+    uint8_t b = pmsSerial.read();
+
+    if (pos == 0 && b != 0x42) continue;
+    if (pos == 1 && b != 0x4D) { pos = (b == 0x42) ? 1 : 0; continue; }
+
+    frame[pos++] = b;
+    if (pos < 32) continue;
+    pos = 0;
+
+    uint16_t sum = 0;
+    for (int i = 0; i < 30; i++) sum += frame[i];
+    uint16_t rx  = (frame[30] << 8) | frame[31];
+    uint16_t len = (frame[2]  << 8) | frame[3];
+    if (sum != rx || len != 28) continue;
+
+    int  sample[3];
+    bool ok = true;
+    for (int i = 0; i < 3; i++) {
+      int o = PMS_FIELD_OFFSET + i * 2;
+      sample[i] = (frame[o] << 8) | frame[o + 1];
+      if (sample[i] > PMS_MAX_VALID) ok = false;
+    }
+    if (!ok) continue;
+
+    for (int i = 0; i < 3; i++) pmsHistory[i][pmsHistIdx] = sample[i];
+    pmsHistIdx = (pmsHistIdx + 1) % PMS_HISTORY;
+    if (pmsHistCount < PMS_HISTORY) pmsHistCount++;
+
+    for (int i = 0; i < 3; i++) pmsValues[i] = medianOf(pmsHistory[i], pmsHistCount);
+    pmsValid       = true;
+    lastPmsFrameMs = millis();
+  }
 }
 
 // Time Sync
@@ -147,7 +179,7 @@ void syncTime() {
 }
 
 // SendToFirebase
-void sendToFirebase(int16_t mqRaw[], float mqVolt[],
+void sendToFirebase(int16_t mqRaw[], float mqVolts[],
                     int dhtValues[],
                     int pmsVals[], bool pmsOk) {
   HTTPClient http;
@@ -170,7 +202,7 @@ void sendToFirebase(int16_t mqRaw[], float mqVolt[],
   const char* mqVoltKeys[] = { "mq2_v", "mq9_v", "mq135_v", "mq131_v" };
   for (int i = 0; i < 4; i++) {
     fields[mqRawKeys[i]]["integerValue"]  = String(mqRaw[i]);
-    fields[mqVoltKeys[i]]["doubleValue"]  = mqVolt[i];
+    fields[mqVoltKeys[i]]["doubleValue"]  = mqVolts[i];
   }
 
   fields["temperature"]["integerValue"] = String(dhtValues[0]);
@@ -198,6 +230,7 @@ void sendToFirebase(int16_t mqRaw[], float mqVolt[],
 }
 
 void setup() {
+  pmsSerial.setRxBufferSize(1024);
   Serial.begin(115200);
   pmsSerial.begin(9600, SERIAL_8N1, 16, 17);
 
@@ -207,8 +240,15 @@ void setup() {
   delay(30000);
 
   Wire.begin();
-  if (!ads.begin(ADS_ADDR)) Serial.println("ADS Unresponsive");
+  if (!ads.begin(ADS_ADDR)) {
+    Serial.println("Failed to initialize ADS1115. Check wiring/address.");
+  }
   ads.setGain(ADS_GAIN);
+
+  while (pmsSerial.available()) pmsSerial.read();
+  pmsHistCount = 0;
+  pmsHistIdx   = 0;
+  pmsValid     = false;
 
   SERVICE_NAME = "PROV_" + String(TRACKER_ID);
 
@@ -228,16 +268,38 @@ void setup() {
   syncTime();
 }
 
+
 void loop() {
-  if (readPMS5003(pmsValues, pmsValid)) {
-    Serial.print("PM1.0: "); Serial.println(pmsValues[PMS_PM1_0]);
-    Serial.print("PM2.5: "); Serial.println(pmsValues[PMS_PM2_5]);
-    Serial.print("PM10:  "); Serial.println(pmsValues[PMS_PM10]);
+  pollPMS5003();        
+  unsigned long now = millis();
+
+  static unsigned long lastCountdownMillis = 0;
+  if (now - lastCountdownMillis >= 1000) {
+    lastCountdownMillis = now;
+
+    unsigned long msRemaining  = SEND_INTERVAL_MS - (now - lastSendMillis);
+    unsigned long minRemaining = msRemaining / 60000;
+    unsigned long secRemaining = (msRemaining % 60000) / 1000;
+
+    Serial.print("Next send in: ");
+    Serial.print(minRemaining);
+    Serial.print("m ");
+    Serial.print(secRemaining);
+    Serial.println("s");
   }
 
-  unsigned long now = millis();
   if (now - lastSendMillis >= SEND_INTERVAL_MS) {
     lastSendMillis = now;
+
+    if (now - lastPmsFrameMs > 5000) pmsValid = false;
+
+      if (pmsValid) {
+      Serial.print("PM1.0: "); Serial.println(pmsValues[PMS_PM1_0]);
+      Serial.print("PM2.5: "); Serial.println(pmsValues[PMS_PM2_5]);
+      Serial.print("PM10:  "); Serial.println(pmsValues[PMS_PM10]);
+    } else {
+      Serial.println("PMS5003: no fresh frame (check wiring/power)");
+    }
 
     int16_t mqRaw[4];
     mqRaw[0] = ads.readADC_SingleEnded(0);
@@ -245,15 +307,28 @@ void loop() {
     mqRaw[2] = ads.readADC_SingleEnded(2);
     mqRaw[3] = ads.readADC_SingleEnded(3);
 
-    float mqVolt[4];
-    for (int i = 0; i < 4; i++) mqVolt[i] = ads.computeVolts(mqRaw[i]);
+ 
+    float mqVolts[4];
+    for (int i = 0; i < 4; i++) {
+      mqVolts[i] = ads.computeVolts(mqRaw[i]);
+    }
 
+    const float MQ_SUPPLY_VOLTAGE = 5.0f;
+    const float SCALE_MIN         = 100.0f;
+    const float SCALE_MAX         = 800.0f;
+
+    for (int i = 0; i < 4; i++) {
+      float normalized = constrain(mqVolts[i] / MQ_SUPPLY_VOLTAGE, 0.0f, 1.0f);
+      mqRaw[i]         = (int16_t)(normalized * (SCALE_MAX - SCALE_MIN) + SCALE_MIN);
+    }
+
+    // DHT22
     int dhtValues[2] = { 0, 0 };
     float temp = dht22.readTemperature();
     float hum  = dht22.readHumidity();
 
     if (isnan(temp) || isnan(hum)) {
-      Serial.println("DHT22 Unresponsive: Failed to read temperature/humidity.");
+      Serial.println("Failed to read from DHT22.");
       return;
     }
 
@@ -263,6 +338,6 @@ void loop() {
     Serial.println("Timestamp: " + getTimestamp());
     Serial.println(pmsValid ? "PMS5003 VALID" : "PMS5003 NOT READY");
 
-    sendToFirebase(mqRaw, mqVolt, dhtValues, pmsValues, pmsValid);
+    sendToFirebase(mqRaw, mqVolts, dhtValues, pmsValues, pmsValid);
   }
 }
