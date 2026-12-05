@@ -96,16 +96,19 @@ final username = usernameField.text.trim();
       _isLoading = true;
     });
 
-    try {
-      // Create user authentication profile
+try {
+      // Creating authentication profile
       UserCredential userCredential =
           await FirebaseAuth.instance.createUserWithEmailAndPassword(
-        email: emailField.text.trim(),
-        password: passwordField.text.trim(),
+        email: email,
+        password: password,
       );
 
-      // Save additional user info to Firestore
-await FirebaseFirestore.instance
+      // Sending verification link
+      await userCredential.user!.sendEmailVerification();
+
+      // Saving additional user info to Firestore
+      await FirebaseFirestore.instance
           .collection('users')
           .doc(userCredential.user!.uid)
           .set({
@@ -115,7 +118,13 @@ await FirebaseFirestore.instance
         'role': 'user',
       });
 
-      _showSnackBar('Account created successfully!');
+      // Signing out and proceeding to login page
+      await FirebaseAuth.instance.signOut();
+
+      _showSnackBar(
+        'Verification link sent to $email. Please verify your email before logging in.',
+      );
+
       if (mounted) {
         Navigator.pop(context); // Head back to login screen
       }

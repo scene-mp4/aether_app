@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'bottom_navbar.dart';
 import 'tabs/Register.dart';
 
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+
 
 // Contains the main login screen and is the first screen that shows up on app startup.
 class LoginScreen extends StatefulWidget {
@@ -11,13 +13,15 @@ class LoginScreen extends StatefulWidget {
   _LoginScreenState createState() => _LoginScreenState();
 }
 
+
 class _LoginScreenState extends State<LoginScreen> {
   // Controllers for getting user input
   final TextEditingController emailField = TextEditingController();
   final TextEditingController passwordField = TextEditingController();
-  
+ 
   bool _isLoading = false;
   bool _obscurePassword = true;
+
 
   // Helper method to show quick feedback messages
   void _showSnackBar(String message) {
@@ -26,6 +30,7 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+
   // Firebase email and password sign-in function
   Future<void> _signIn() async {
   if (emailField.text.trim().isEmpty || passwordField.text.trim().isEmpty) {
@@ -33,9 +38,11 @@ class _LoginScreenState extends State<LoginScreen> {
     return;
   }
 
+
   setState(() {
     _isLoading = true;
   });
+
 
   try {
     final userCredential = await FirebaseAuth.instance.signInWithEmailAndPassword(
@@ -43,7 +50,9 @@ class _LoginScreenState extends State<LoginScreen> {
       password: passwordField.text.trim(),
     );
 
+
     final uid = userCredential.user!.uid;
+
 
     // Look up the user's role in Firestore
     final userDoc = await FirebaseFirestore.instance
@@ -51,15 +60,19 @@ class _LoginScreenState extends State<LoginScreen> {
         .doc(uid)
         .get();
 
+
     if (!userDoc.exists) {
       _showSnackBar('User record not found.');
       setState(() => _isLoading = false);
       return;
     }
 
+
     final role = userDoc.data()?['role'] ?? 'user';
 
+
     if (!mounted) return;
+
 
     if (role == 'admin') {
       Navigator.pushReplacementNamed(context, '/admin_navbar');
@@ -87,6 +100,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -112,30 +126,31 @@ class _LoginScreenState extends State<LoginScreen> {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   const SizedBox(height: 20),
-                  
-                  
+                 
+                 
                   Image.asset(
-                    'assets/Aether_logo_v1.png', 
+                    'assets/Aether_logo_v1.png',
                     height: 90,        
                     fit: BoxFit.contain,
                   ),
-                  const SizedBox(height: 20), 
-                  
-                  
-                  
+                  const SizedBox(height: 20),
+                 
+                 
+                 
                   const Text(
                     "AETHER Air Quality Monitoring System",
                     style: TextStyle(
-                      fontSize: 11, 
+                      fontSize: 11,
                       color: Color(0xFF64748B),
                       fontWeight: FontWeight.w500,
                     ),
                   ),
                   const SizedBox(height: 20),
 
+
                   // Main Card Container
                   SizedBox(
-                    width: 340, 
+                    width: 340,
                     child: Card(
                       color: Colors.white,
                       elevation: 4,
@@ -157,6 +172,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                             ),
                             const SizedBox(height: 16),
+
 
                             // Email Input Label
                             const Text(
@@ -191,6 +207,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                             ),
                             const SizedBox(height: 12),
+
 
                             // Password Input Label
                             const Text(
@@ -238,6 +255,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             const SizedBox(height: 18),
 
+
                             // Login Button
                             SizedBox(
                               width: double.infinity,
@@ -271,6 +289,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             const SizedBox(height: 16),
 
+
                             // Don't have an account? Register Link
                             Center(
                               child: GestureDetector(
@@ -302,9 +321,9 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                   ),
-                  
+                 
                   const SizedBox(height: 28),
-                  
+                 
                   // Footer Project Credits
                   const Text(
                     "Home Medix Physical Therapy, Caregiving & Nursing Services",
@@ -325,3 +344,4 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 }
+
