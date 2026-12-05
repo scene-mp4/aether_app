@@ -66,16 +66,20 @@ Future<void> _signIn() async {
       }
 
       // Check Firestore user document exists
-      final userDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(user!.uid)
-          .get();
+final userDoc = await FirebaseFirestore.instance
+    .collection('users')
+    .doc(user!.uid)
+    .get();
 
-      if (!userDoc.exists) {
-        await FirebaseAuth.instance.signOut();
-        _showSnackBar('User record not found.');
-        return;
-      }
+final isGrandfathered = userDoc.data()?['skipEmailVerification'] == true;
+
+if (!user.emailVerified && !isGrandfathered) {
+  await FirebaseAuth.instance.signOut();
+  if (mounted) {
+    _showSnackBar('Please verify ${user.email} before logging in.');
+  }
+  return;
+}
 
       // Note: Once verified, AuthGate in main.dart automatically detects the
       // signed-in state and routes to AdminBottomNavbar or BottomNavbar.

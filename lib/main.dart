@@ -124,16 +124,13 @@ class _AuthGateState extends State<AuthGate> {
         }
 
         // ── Logged in ─────────────────────────────────────────────────────
-        if (snap.hasData && snap.data!.emailVerified) {
+if (snap.hasData) {
           final uid = snap.data!.uid;
 
-          // Track the current UID so we can detect a real account switch
           if (uid != _lastUid) {
             _lastUid = uid;
           }
 
-          // _RoleRouter is keyed by uid so it's rebuilt fresh on every
-          // account switch, guaranteeing a new clear() + initialize() cycle.
           return _RoleRouter(key: ValueKey(uid), uid: uid);
         }
 
@@ -201,14 +198,16 @@ class _RoleRouterState extends State<_RoleRouter> {
 
     if (!mounted) return;
 
-    // Step 2 — fetch user role from Firestore
+// Step 2 — fetch user role & verification flag from Firestore
     String role = 'user';
+    bool skipVerification = false;
     try {
       final doc = await FirebaseFirestore.instance
           .collection('users')
           .doc(widget.uid)
           .get();
       role = (doc.data()?['role'] as String?) ?? 'user';
+      skipVerification = (doc.data()?['skipEmailVerification'] as bool?) ?? false;
     } catch (e) {
       // Firestore lookup failed — default to regular user
       if (mounted) {
@@ -216,6 +215,14 @@ class _RoleRouterState extends State<_RoleRouter> {
       }
     }
 
+    // Block unverified accounts that do not have the Firestore bypass flag
+    final currentUser = FirebaseAuth.instance.currentUser;
+    if (currentUser != null && !currentUser.emailVerified && !skipVerification) {
+      await FirebaseAuth.instance.signOut();
+      FlutterNativeSplash.remove();
+      return;
+    }
+    
     if (!mounted) return;
 
     // Step 3 — initialize the store for this user.
