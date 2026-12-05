@@ -124,7 +124,7 @@ class _AuthGateState extends State<AuthGate> {
         }
 
         // ── Logged in ─────────────────────────────────────────────────────
-        if (snap.hasData) {
+        if (snap.hasData && snap.data!.emailVerified) {
           final uid = snap.data!.uid;
 
           // Track the current UID so we can detect a real account switch

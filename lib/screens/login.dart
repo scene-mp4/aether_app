@@ -32,73 +32,75 @@ class _LoginScreenState extends State<LoginScreen> {
 
 
   // Firebase email and password sign-in function
-  Future<void> _signIn() async {
-  if (emailField.text.trim().isEmpty || passwordField.text.trim().isEmpty) {
-    _showSnackBar('Please fill in all fields.');
-    return;
-  }
-
-
-  setState(() {
-    _isLoading = true;
-  });
-
-
-  try {
-    final userCredential = await FirebaseAuth.instance.signInWithEmailAndPassword(
-      email: emailField.text.trim(),
-      password: passwordField.text.trim(),
-    );
-
-
-    final uid = userCredential.user!.uid;
-
-
-    // Look up the user's role in Firestore
-    final userDoc = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(uid)
-        .get();
-
-
-    if (!userDoc.exists) {
-      _showSnackBar('User record not found.');
-      setState(() => _isLoading = false);
+Future<void> _signIn() async {
+    if (emailField.text.trim().isEmpty || passwordField.text.trim().isEmpty) {
+      _showSnackBar('Please fill in all fields.');
       return;
     }
 
+    setState(() {
+      _isLoading = true;
+    });
 
-    final role = userDoc.data()?['role'] ?? 'user';
+    try {
+      final userCredential = await FirebaseAuth.instance.signInWithEmailAndPassword(
+        email: emailField.text.trim(),
+        password: passwordField.text.trim(),
+      );
 
+      // Refresh user status from Firebase servers in case they just clicked the link
+      User? user = userCredential.user;
+      await user?.reload();
+      user = FirebaseAuth.instance.currentUser;
 
-    if (!mounted) return;
+      if (user != null && !user.emailVerified) {
+        await user.sendEmailVerification();
+        await FirebaseAuth.instance.signOut();
 
+        if (mounted) {
+          _showSnackBar(
+            'Email not verified. A verification link has been sent to ${user.email}.',
+          );
+        }
+        return;
+      }
 
-    if (role == 'admin') {
-      Navigator.pushReplacementNamed(context, '/admin_navbar');
-    } else {
-      Navigator.pushReplacementNamed(context, '/bottom_navbar');
-    }
-  } on FirebaseAuthException catch (e) {
-    String message = '';
-    if (e.code == 'user-not-found') {
-      message = 'No user found for that email.';
-    } else if (e.code == 'wrong-password') {
-      message = 'Wrong password provided.';
-    } else {
-      message = 'Login failed: ${e.message}';
-    }
-    _showSnackBar(message);
-  } catch (e) {
-    _showSnackBar('An unexpected error occurred: $e');
-  } finally {
-    if (mounted) {
-      setState(() {
-        _isLoading = false;
-      });
+      // Check Firestore user document exists
+      final userDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user!.uid)
+          .get();
+
+      if (!userDoc.exists) {
+        await FirebaseAuth.instance.signOut();
+        _showSnackBar('User record not found.');
+        return;
+      }
+
+      // Note: Once verified, AuthGate in main.dart automatically detects the
+      // signed-in state and routes to AdminBottomNavbar or BottomNavbar.
+    } on FirebaseAuthException catch (e) {
+      String message = '';
+      if (e.code == 'user-not-found') {
+        message = 'No user found for that email.';
+      } else if (e.code == 'wrong-password') {
+        message = 'Wrong password provided.';
+      } else if (e.code == 'invalid-credential') {
+        message = 'Invalid email or password.';
+      } else {
+        message = 'Login failed: ${e.message}';
+      }
+      _showSnackBar(message);
+    } catch (e) {
+      _showSnackBar('An unexpected error occurred: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     }
   }
-}
 
 
   @override
