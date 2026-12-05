@@ -37,6 +37,8 @@ void main() async {
 
 const Color kPrimaryColor = Color(0xFF0052FF);
 
+final ValueNotifier<String?> authNoticeNotifier = ValueNotifier<String?>(null);
+
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
@@ -146,6 +148,22 @@ if (snap.hasData) {
 
         FlutterNativeSplash.remove();
 
+        final pendingNotice = authNoticeNotifier.value;
+        if (pendingNotice != null) {
+          authNoticeNotifier.value = null;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(pendingNotice),
+                  backgroundColor: Colors.red.shade700,
+                  duration: const Duration(seconds: 5),
+                ),
+              );
+            }
+          });
+        }
+
         return LoginScreen();
       },
     );
@@ -199,17 +217,18 @@ class _RoleRouterState extends State<_RoleRouter> {
     if (!mounted) return;
 
 // Step 2 — fetch user role & verification flag from Firestore
-    String role = 'user';
+ String role = 'user';
     bool skipVerification = false;
+    bool docFetched = false;
     try {
       final doc = await FirebaseFirestore.instance
           .collection('users')
           .doc(widget.uid)
           .get();
+      docFetched = true;
       role = (doc.data()?['role'] as String?) ?? 'user';
       skipVerification = (doc.data()?['skipEmailVerification'] as bool?) ?? false;
     } catch (e) {
-      // Firestore lookup failed — default to regular user
       if (mounted) {
         debugPrint('[_RoleRouter] role fetch failed: $e — defaulting to user');
       }
@@ -217,7 +236,9 @@ class _RoleRouterState extends State<_RoleRouter> {
 
     // Block unverified accounts that do not have the Firestore bypass flag
     final currentUser = FirebaseAuth.instance.currentUser;
-    if (currentUser != null && !currentUser.emailVerified && !skipVerification) {
+    if (docFetched && currentUser != null && !currentUser.emailVerified && !skipVerification) {
+      authNoticeNotifier.value =
+          'Please click the verification link sent to ${currentUser.email} before logging in.';
       await FirebaseAuth.instance.signOut();
       FlutterNativeSplash.remove();
       return;

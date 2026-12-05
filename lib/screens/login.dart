@@ -49,40 +49,10 @@ Future<void> _signIn() async {
       );
 
       // Refresh user status from Firebase servers in case they just clicked the link
-      User? user = userCredential.user;
-      await user?.reload();
-      user = FirebaseAuth.instance.currentUser;
+      await userCredential.user?.reload();
 
-      if (user != null && !user.emailVerified) {
-        await user.sendEmailVerification();
-        await FirebaseAuth.instance.signOut();
-
-        if (mounted) {
-          _showSnackBar(
-            'Email not verified. A verification link has been sent to ${user.email}.',
-          );
-        }
-        return;
-      }
-
-      // Check Firestore user document exists
-final userDoc = await FirebaseFirestore.instance
-    .collection('users')
-    .doc(user!.uid)
-    .get();
-
-final isGrandfathered = userDoc.data()?['skipEmailVerification'] == true;
-
-if (!user.emailVerified && !isGrandfathered) {
-  await FirebaseAuth.instance.signOut();
-  if (mounted) {
-    _showSnackBar('Please verify ${user.email} before logging in.');
-  }
-  return;
-}
-
-      // Note: Once verified, AuthGate in main.dart automatically detects the
-      // signed-in state and routes to AdminBottomNavbar or BottomNavbar.
+      // AuthGate in main.dart handles checking emailVerified / skipEmailVerification,
+      // displaying the verification SnackBar if unverified, or routing to the dashboard.
     } on FirebaseAuthException catch (e) {
       String message = '';
       if (e.code == 'user-not-found') {
@@ -91,6 +61,8 @@ if (!user.emailVerified && !isGrandfathered) {
         message = 'Wrong password provided.';
       } else if (e.code == 'invalid-credential') {
         message = 'Invalid email or password.';
+      } else if (e.code == 'too-many-requests') {
+        message = 'Too many attempts. Please wait a few minutes and try again.';
       } else {
         message = 'Login failed: ${e.message}';
       }

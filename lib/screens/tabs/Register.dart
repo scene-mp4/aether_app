@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-
+import 'package:pollutracker_app/main.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -108,7 +108,7 @@ try {
       await userCredential.user!.sendEmailVerification();
 
       // Saving additional user info to Firestore
-      await FirebaseFirestore.instance
+await FirebaseFirestore.instance
           .collection('users')
           .doc(userCredential.user!.uid)
           .set({
@@ -118,15 +118,15 @@ try {
         'role': 'user',
       });
 
-      // Signing out and proceeding to login page
+      // Set the notice BEFORE signing out so AuthGate displays it on LoginScreen
+      authNoticeNotifier.value =
+          'Verification link sent to $email. Please verify your email before logging in.';
+
+      // Signing out triggers AuthGate to return to LoginScreen
       await FirebaseAuth.instance.signOut();
 
-      _showSnackBar(
-        'Verification link sent to $email. Please verify your email before logging in.',
-      );
-
-      if (mounted) {
-        Navigator.pop(context); // Head back to login screen
+      if (mounted && Navigator.canPop(context)) {
+        Navigator.pop(context);
       }
     } on FirebaseAuthException catch (e) {
       String message;
