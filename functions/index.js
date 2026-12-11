@@ -9,6 +9,7 @@
 
 const {setGlobalOptions} = require("firebase-functions");
 const {onRequest} = require("firebase-functions/https");
+const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const logger = require("firebase-functions/logger");
 
 // For cost control, you can set the maximum number of containers that can be
@@ -36,10 +37,84 @@ setGlobalOptions({ maxInstances: 10 });
 const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const { initializeApp }     = require("firebase-admin/app");
 const { getFirestore }      = require("firebase-admin/firestore");
+const { getAuth }           = require("firebase-admin/auth");
 const { getMessaging }      = require("firebase-admin/messaging");
 
 initializeApp();
 const db = getFirestore();
+
+exports.deleteUserAccount = onCall({ invoker: "public" }, async (request) => {
+  let uid = request.data?.uid;
+  let stage = "checking caller authentication";
+  try {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in to delete an account.");
+    }
+
+    stage = "checking administrator profile";
+    const callerSnapshot = await db.collection("users").doc(request.auth.uid).get();
+    if (!callerSnapshot.exists || callerSnapshot.data().role !== "admin") {
+      throw new HttpsError("permission-denied", "Only admins can delete accounts.");
+    }
+
+    stage = "validating target user";
+    if (typeof uid !== "string" || uid.trim() === "") {
+      throw new HttpsError("invalid-argument", "A valid user ID is required.");
+    }
+    uid = uid.trim();
+
+    stage = "loading trackers";
+    const trackerSnapshot = await db.collection("devices")
+      .where("owner_id", "==", uid)
+      .get();
+    stage = "releasing trackers";
+    for (let offset = 0; offset < trackerSnapshot.docs.length; offset += 500) {
+      const batch = db.batch();
+      trackerSnapshot.docs.slice(offset, offset + 500).forEach((doc) => {
+        batch.update(doc.ref, { owner_id: "" });
+      });
+      await batch.commit();
+    }
+
+    stage = "loading advice entries";
+    const adviceSnapshot = await db.collection("advice")
+      .where("created_by", "==", uid)
+      .get();
+    stage = "deleting advice entries";
+    for (let offset = 0; offset < adviceSnapshot.docs.length; offset += 500) {
+      const batch = db.batch();
+      adviceSnapshot.docs.slice(offset, offset + 500).forEach((doc) => {
+        batch.delete(doc.ref);
+      });
+      await batch.commit();
+    }
+
+    stage = "deleting the Firebase Authentication account";
+    try {
+      await getAuth().deleteUser(uid);
+    } catch (error) {
+      if (error.code !== "auth/user-not-found") throw error;
+    }
+    stage = "deleting the Firestore profile";
+    await db.collection("users").doc(uid).delete();
+    return { success: true };
+  } catch (error) {
+    if (error instanceof HttpsError && error.code !== "internal") throw error;
+
+    const code = typeof error.code === "string" ? error.code : "unknown";
+    logger.error(`Account deletion failed during ${stage}`, {
+      uid,
+      code,
+      message: error.message,
+      stack: error.stack,
+    });
+    throw new HttpsError(
+      "internal",
+      `Account deletion failed during ${stage}.`,
+      { stage, code },
+    );
+  }
+});
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // CALIBRATION CONSTANTS

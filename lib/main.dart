@@ -6,6 +6,7 @@ import 'package:pollutracker_app/screens/admin_navbar.dart';
 import 'package:pollutracker_app/services/notification_service.dart';
 import 'screens/login.dart';
 import 'screens/bottom_navbar.dart';
+import 'screens/totp_enrollment_page.dart';
 
 // firebase imports
 import 'package:firebase_core/firebase_core.dart';
@@ -21,17 +22,12 @@ void main() async {
   WidgetsBinding widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
   FlutterNativeSplash.preserve(widgetsBinding: widgetsBinding);
 
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
   await NotificationService.initialize();
   await initializeTheme();
   runApp(
-    ChangeNotifierProvider(
-      create: (_) => AppDataStore(),
-      child: const MyApp(),
-    ),
+    ChangeNotifierProvider(create: (_) => AppDataStore(), child: const MyApp()),
   );
 }
 
@@ -119,14 +115,13 @@ class _AuthGateState extends State<AuthGate> {
     return StreamBuilder<User?>(
       stream: FirebaseAuth.instance.authStateChanges(),
       builder: (context, snap) {
-
         // Firebase hasn't reported yet
         if (snap.connectionState == ConnectionState.waiting) {
           return const _LoadingScaffold();
         }
 
         // ── Logged in ─────────────────────────────────────────────────────
-if (snap.hasData) {
+        if (snap.hasData) {
           final uid = snap.data!.uid;
 
           if (uid != _lastUid) {
@@ -195,14 +190,14 @@ class _RoleRouter extends StatefulWidget {
 }
 
 class _RoleRouterState extends State<_RoleRouter> {
-  String? _role;      // null = still resolving
-  bool    _done = false;
+  String? _role; // null = still resolving
+  bool _done = false;
+  bool _requiresTotpSetup = false;
 
   @override
   void initState() {
     super.initState();
     _resolveAndInit();
-    
   }
 
   Future<void> _resolveAndInit() async {
@@ -216,8 +211,8 @@ class _RoleRouterState extends State<_RoleRouter> {
 
     if (!mounted) return;
 
-// Step 2 — fetch user role & verification flag from Firestore
- String role = 'user';
+    // Step 2 — fetch user role & verification flag from Firestore
+    String role = 'user';
     bool skipVerification = false;
     bool docFetched = false;
     try {
@@ -227,7 +222,8 @@ class _RoleRouterState extends State<_RoleRouter> {
           .get();
       docFetched = true;
       role = (doc.data()?['role'] as String?) ?? 'user';
-      skipVerification = (doc.data()?['skipEmailVerification'] as bool?) ?? false;
+      skipVerification =
+          (doc.data()?['skipEmailVerification'] as bool?) ?? false;
     } catch (e) {
       if (mounted) {
         debugPrint('[_RoleRouter] role fetch failed: $e — defaulting to user');
@@ -236,14 +232,34 @@ class _RoleRouterState extends State<_RoleRouter> {
 
     // Block unverified accounts that do not have the Firestore bypass flag
     final currentUser = FirebaseAuth.instance.currentUser;
-    if (docFetched && currentUser != null && !currentUser.emailVerified && !skipVerification) {
+    if (docFetched &&
+        currentUser != null &&
+        !currentUser.emailVerified &&
+        !skipVerification) {
       authNoticeNotifier.value =
           'Please click the verification link sent to ${currentUser.email} before logging in.';
       await FirebaseAuth.instance.signOut();
       FlutterNativeSplash.remove();
       return;
     }
-    
+
+    if (currentUser != null) {
+      final factors = await currentUser.multiFactor.getEnrolledFactors();
+      final hasTotp = factors.any(
+        (factor) => factor.factorId == 'totp',
+      );
+      if (!hasTotp) {
+        if (mounted) {
+          setState(() {
+            _requiresTotpSetup = true;
+            _done = true;
+          });
+        }
+        FlutterNativeSplash.remove();
+        return;
+      }
+    }
+
     if (!mounted) return;
 
     // Step 3 — initialize the store for this user.
@@ -261,7 +277,7 @@ class _RoleRouterState extends State<_RoleRouter> {
     if (!mounted) return;
 
     FlutterNativeSplash.remove();
-    
+
     setState(() {
       _role = role;
       _done = true;
@@ -270,11 +286,22 @@ class _RoleRouterState extends State<_RoleRouter> {
 
   @override
   Widget build(BuildContext context) {
+    if (_requiresTotpSetup) {
+      return TotpEnrollmentPage(
+        onEnrolled: () {
+          if (!mounted) return;
+          setState(() {
+            _requiresTotpSetup = false;
+            _done = false;
+          });
+          _resolveAndInit();
+        },
+      );
+    }
+
     if (!_done) return const _LoadingScaffold();
 
-    return _role == 'admin'
-        ? const AdminBottomNavbar()
-        : BottomNavbar();
+    return _role == 'admin' ? const AdminBottomNavbar() : BottomNavbar();
   }
 }
 
@@ -285,8 +312,6 @@ class _LoadingScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(child: CircularProgressIndicator()),
-    );
+    return const Scaffold(body: Center(child: CircularProgressIndicator()));
   }
 }

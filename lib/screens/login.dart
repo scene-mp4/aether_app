@@ -1,11 +1,7 @@
 import 'package:flutter/material.dart';
-import 'bottom_navbar.dart';
 import 'tabs/Register.dart';
 
-
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 
 // Contains the main login screen and is the first screen that shows up on app startup.
 class LoginScreen extends StatefulWidget {
@@ -13,26 +9,23 @@ class LoginScreen extends StatefulWidget {
   _LoginScreenState createState() => _LoginScreenState();
 }
 
-
 class _LoginScreenState extends State<LoginScreen> {
   // Controllers for getting user input
   final TextEditingController emailField = TextEditingController();
   final TextEditingController passwordField = TextEditingController();
- 
+
   bool _isLoading = false;
   bool _obscurePassword = true;
 
-
   // Helper method to show quick feedback messages
   void _showSnackBar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-
   // Firebase email and password sign-in function
-Future<void> _signIn() async {
+  Future<void> _signIn() async {
     if (emailField.text.trim().isEmpty || passwordField.text.trim().isEmpty) {
       _showSnackBar('Please fill in all fields.');
       return;
@@ -43,16 +36,38 @@ Future<void> _signIn() async {
     });
 
     try {
-      final userCredential = await FirebaseAuth.instance.signInWithEmailAndPassword(
-        email: emailField.text.trim(),
-        password: passwordField.text.trim(),
-      );
+      final userCredential = await FirebaseAuth.instance
+          .signInWithEmailAndPassword(
+            email: emailField.text.trim(),
+            password: passwordField.text.trim(),
+          );
 
       // Refresh user status from Firebase servers in case they just clicked the link
       await userCredential.user?.reload();
 
       // AuthGate in main.dart handles checking emailVerified / skipEmailVerification,
       // displaying the verification SnackBar if unverified, or routing to the dashboard.
+    } on FirebaseAuthMultiFactorException catch (e) {
+      final totpHint = e.resolver.hints
+          .where((hint) => hint.factorId == 'totp')
+          .firstOrNull;
+      if (totpHint == null) {
+        _showSnackBar('This account has no supported authenticator factor.');
+        return;
+      }
+
+      final code = await _promptForAuthenticatorCode();
+      if (code == null) return;
+
+      try {
+        final assertion = await TotpMultiFactorGenerator.getAssertionForSignIn(
+          totpHint.uid,
+          code,
+        );
+        await e.resolver.resolveSignIn(assertion);
+      } on FirebaseAuthException catch (error) {
+        _showSnackBar(error.message ?? 'Authenticator code was not accepted.');
+      }
     } on FirebaseAuthException catch (e) {
       String message = '';
       if (e.code == 'user-not-found') {
@@ -78,6 +93,36 @@ Future<void> _signIn() async {
     }
   }
 
+  Future<String?> _promptForAuthenticatorCode() {
+    final controller = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Two-factor verification'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          maxLength: 6,
+          decoration: const InputDecoration(
+            labelText: 'Authenticator code',
+            hintText: '6-digit code',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('Verify'),
+          ),
+        ],
+      ),
+    ).whenComplete(controller.dispose);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -88,33 +133,29 @@ Future<void> _signIn() async {
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [
-              Color(0xFFE2EFFF),
-              Color(0xFFF6FAFF),
-              Color(0xFFE2EFFF),
-            ],
+            colors: [Color(0xFFE2EFFF), Color(0xFFF6FAFF), Color(0xFFE2EFFF)],
           ),
         ),
         child: SafeArea(
           child: Center(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 32.0, vertical: 12.0),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 32.0,
+                vertical: 12.0,
+              ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   const SizedBox(height: 20),
-                 
-                 
+
                   Image.asset(
                     'assets/Aether_logo_v1.png',
-                    height: 90,        
+                    height: 90,
                     fit: BoxFit.contain,
                   ),
                   const SizedBox(height: 20),
-                 
-                 
-                 
+
                   const Text(
                     "AETHER Air Quality Monitoring System",
                     style: TextStyle(
@@ -124,7 +165,6 @@ Future<void> _signIn() async {
                     ),
                   ),
                   const SizedBox(height: 20),
-
 
                   // Main Card Container
                   SizedBox(
@@ -136,7 +176,10 @@ Future<void> _signIn() async {
                         borderRadius: BorderRadius.circular(16.0),
                       ),
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 22.0, vertical: 24.0), // Increased padding slightly
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 22.0,
+                          vertical: 24.0,
+                        ), // Increased padding slightly
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -150,7 +193,6 @@ Future<void> _signIn() async {
                               ),
                             ),
                             const SizedBox(height: 16),
-
 
                             // Email Input Label
                             const Text(
@@ -169,23 +211,38 @@ Future<void> _signIn() async {
                               style: const TextStyle(fontSize: 13),
                               decoration: InputDecoration(
                                 hintText: 'Enter email',
-                                hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
-                                prefixIcon: const Icon(Icons.email_outlined, color: Color(0xFF94A3B8), size: 18),
+                                hintStyle: const TextStyle(
+                                  color: Color(0xFF94A3B8),
+                                  fontSize: 12,
+                                ),
+                                prefixIcon: const Icon(
+                                  Icons.email_outlined,
+                                  color: Color(0xFF94A3B8),
+                                  size: 18,
+                                ),
                                 filled: true,
                                 fillColor: Colors.white,
-                                contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                  horizontal: 10,
+                                ),
                                 enabledBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(8),
-                                  borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.1),
+                                  borderSide: const BorderSide(
+                                    color: Color(0xFFCBD5E1),
+                                    width: 1.1,
+                                  ),
                                 ),
                                 focusedBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(8),
-                                  borderSide: const BorderSide(color: Color(0xFF2B52F3), width: 1.6),
+                                  borderSide: const BorderSide(
+                                    color: Color(0xFF2B52F3),
+                                    width: 1.6,
+                                  ),
                                 ),
                               ),
                             ),
                             const SizedBox(height: 12),
-
 
                             // Password Input Label
                             const Text(
@@ -204,11 +261,20 @@ Future<void> _signIn() async {
                               style: const TextStyle(fontSize: 13),
                               decoration: InputDecoration(
                                 hintText: 'Enter password',
-                                hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
-                                prefixIcon: const Icon(Icons.lock_outline, color: Color(0xFF94A3B8), size: 18),
+                                hintStyle: const TextStyle(
+                                  color: Color(0xFF94A3B8),
+                                  fontSize: 12,
+                                ),
+                                prefixIcon: const Icon(
+                                  Icons.lock_outline,
+                                  color: Color(0xFF94A3B8),
+                                  size: 18,
+                                ),
                                 suffixIcon: IconButton(
                                   icon: Icon(
-                                    _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                                    _obscurePassword
+                                        ? Icons.visibility_outlined
+                                        : Icons.visibility_off_outlined,
                                     color: const Color(0xFF94A3B8),
                                     size: 18,
                                   ),
@@ -220,28 +286,38 @@ Future<void> _signIn() async {
                                 ),
                                 filled: true,
                                 fillColor: Colors.white,
-                                contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                  horizontal: 10,
+                                ),
                                 enabledBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(8),
-                                  borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.1),
+                                  borderSide: const BorderSide(
+                                    color: Color(0xFFCBD5E1),
+                                    width: 1.1,
+                                  ),
                                 ),
                                 focusedBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(8),
-                                  borderSide: const BorderSide(color: Color(0xFF2B52F3), width: 1.6),
+                                  borderSide: const BorderSide(
+                                    color: Color(0xFF2B52F3),
+                                    width: 1.6,
+                                  ),
                                 ),
                               ),
                             ),
                             const SizedBox(height: 18),
-
 
                             // Login Button
                             SizedBox(
                               width: double.infinity,
                               height: 42,
                               child: ElevatedButton(
-                                onPressed: _isLoading ? null : () {
-                                  _signIn();
-                                },
+                                onPressed: _isLoading
+                                    ? null
+                                    : () {
+                                        _signIn();
+                                      },
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: const Color(0xFF2B52F3),
                                   foregroundColor: Colors.white,
@@ -254,7 +330,10 @@ Future<void> _signIn() async {
                                     ? const SizedBox(
                                         width: 18,
                                         height: 18,
-                                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                        child: CircularProgressIndicator(
+                                          color: Colors.white,
+                                          strokeWidth: 2,
+                                        ),
                                       )
                                     : const Text(
                                         "Log In",
@@ -267,20 +346,24 @@ Future<void> _signIn() async {
                             ),
                             const SizedBox(height: 16),
 
-
                             // Don't have an account? Register Link
                             Center(
                               child: GestureDetector(
                                 onTap: () {
                                   Navigator.push(
                                     context,
-                                    MaterialPageRoute(builder: (context) => Register()),
+                                    MaterialPageRoute(
+                                      builder: (context) => Register(),
+                                    ),
                                   );
                                 },
                                 child: RichText(
                                   text: const TextSpan(
                                     text: "Don't have an account? ",
-                                    style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                                    style: TextStyle(
+                                      color: Color(0xFF64748B),
+                                      fontSize: 12,
+                                    ),
                                     children: [
                                       TextSpan(
                                         text: "Register",
@@ -299,9 +382,9 @@ Future<void> _signIn() async {
                       ),
                     ),
                   ),
-                 
+
                   const SizedBox(height: 28),
-                 
+
                   // Footer Project Credits
                   const Text(
                     "Home Medix Physical Therapy, Caregiving & Nursing Services",
@@ -322,4 +405,3 @@ Future<void> _signIn() async {
     );
   }
 }
-

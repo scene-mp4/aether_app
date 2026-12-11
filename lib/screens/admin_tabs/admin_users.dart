@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:http/http.dart' as http;
 import 'package:pollutracker_app/screens/tabs/notifications_screen.dart';
 import 'admin_theme.dart';
@@ -111,9 +112,8 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
         title: const Text('Delete User'),
         content: Text(
           'Delete "$username"?\n\n'
-          'This removes the Firestore user document and unassigns their trackers. '
-          'The Firebase Authentication account must be deleted separately in '
-          'the Firebase Console.',
+          'This removes their Firebase Authentication account and profile, '
+          'releases their trackers, and deletes advice entries they created.',
         ),
         actions: [
           TextButton(
@@ -132,23 +132,24 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
     if (confirm != true) return;
 
     try {
-      // Unassign trackers owned by this user
-      final trackerSnap = await _db
-          .collection('devices')
-          .where('owner_id', isEqualTo: uid)
-          .get();
-      for (final doc in trackerSnap.docs) {
-        await doc.reference.update({'owner_id': ''});
-      }
-      await _db.collection('users').doc(uid).delete();
+      await FirebaseFunctions.instance
+          .httpsCallable('deleteUserAccount')
+          .call<void>({'uid': uid});
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('User deleted successfully')));
       }
     } catch (e) {
       if (mounted) {
+        var message = e.toString();
+        if (e is FirebaseFunctionsException) {
+          message = e.message ?? e.code;
+          final details = e.details;
+          final errorCode = details is Map ? details['code'] : null;
+          if (errorCode is String) message = '$message ($errorCode)';
+        }
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed to delete user: $e')));
+            SnackBar(content: Text('Failed to delete user: $message')));
       }
     }
   }
