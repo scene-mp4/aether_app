@@ -2,9 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 class TotpEnrollmentPage extends StatefulWidget {
-  const TotpEnrollmentPage({super.key, required this.onEnrolled});
-
-  final VoidCallback onEnrolled;
+  const TotpEnrollmentPage({super.key});
 
   @override
   State<TotpEnrollmentPage> createState() => _TotpEnrollmentPageState();
@@ -85,7 +83,7 @@ class _TotpEnrollmentPageState extends State<TotpEnrollmentPage> {
         assertion,
         displayName: 'Authenticator app',
       );
-      widget.onEnrolled();
+      if (mounted) Navigator.of(context).pop(true);
     } on FirebaseAuthException catch (error) {
       if (mounted) {
         setState(() => _error = error.message ?? error.code);
@@ -104,10 +102,7 @@ class _TotpEnrollmentPageState extends State<TotpEnrollmentPage> {
     final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        title: const Text('Secure your account'),
-      ),
+      appBar: AppBar(title: const Text('Secure your account')),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -129,7 +124,7 @@ class _TotpEnrollmentPageState extends State<TotpEnrollmentPage> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'AETHER requires an authenticator app for every account. '
+                    'Add an authenticator app as an optional extra layer of security. '
                     'Authenticator codes work offline and do not use SMS.',
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),

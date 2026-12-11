@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'tabs/Register.dart';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -48,6 +49,12 @@ class _LoginScreenState extends State<LoginScreen> {
       // AuthGate in main.dart handles checking emailVerified / skipEmailVerification,
       // displaying the verification SnackBar if unverified, or routing to the dashboard.
     } on FirebaseAuthMultiFactorException catch (e) {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+        _showSnackBar(
+          'Use the web, Android, or iOS app to sign in with your authenticator.',
+        );
+        return;
+      }
       final totpHint = e.resolver.hints
           .where((hint) => hint.factorId == 'totp')
           .firstOrNull;

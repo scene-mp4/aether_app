@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'manage_account_page.dart';
 import 'package:pollutracker_app/stores/app_data_store.dart';
 import 'notifications_screen.dart';
+import '../../widgets/totp_settings_tile.dart';
 import 'theme_notifier.dart';
 import '../../services/notification_service.dart';
 
@@ -82,7 +83,9 @@ class _SettingsTabState extends State<SettingsNewPage> {
       }
     } else {
       if (mounted) {
-        setState(() => _isLoadingUser = false);
+        setState(() {
+          _isLoadingUser = false;
+        });
       }
     }
   }
@@ -299,6 +302,14 @@ class _SettingsTabState extends State<SettingsNewPage> {
                                   context,
                                 ).colorScheme.outlineVariant,
                               ),
+                              const TotpSettingsTile(),
+                              Divider(
+                                height: 1,
+                                indent: 50,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.outlineVariant,
+                              ),
                               _buildSwitchRow(
                                 icon: Icons.notifications_none_rounded,
                                 title: 'Dark mode',
@@ -433,14 +444,14 @@ class _SettingsTabState extends State<SettingsNewPage> {
 
     return _buildCardWrapper(
       child: InkWell(
-onTap: () async {
-  await Navigator.push(
-    context,
-    MaterialPageRoute(builder: (context) => const ManageAccountPage()),
-  );
-  // Re-fetch updated user name/data upon returning
-  _loadUserData();
-},
+        onTap: () async {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(builder: (context) => const ManageAccountPage()),
+          );
+          // Re-fetch updated user name/data upon returning
+          _loadUserData();
+        },
         borderRadius: BorderRadius.circular(16),
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -541,7 +552,7 @@ onTap: () async {
     required String title,
     required String subtitle,
     required bool value,
-    required ValueChanged<bool> onChanged,
+    required ValueChanged<bool>? onChanged,
   }) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),

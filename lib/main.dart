@@ -6,7 +6,6 @@ import 'package:pollutracker_app/screens/admin_navbar.dart';
 import 'package:pollutracker_app/services/notification_service.dart';
 import 'screens/login.dart';
 import 'screens/bottom_navbar.dart';
-import 'screens/totp_enrollment_page.dart';
 
 // firebase imports
 import 'package:firebase_core/firebase_core.dart';
@@ -192,7 +191,6 @@ class _RoleRouter extends StatefulWidget {
 class _RoleRouterState extends State<_RoleRouter> {
   String? _role; // null = still resolving
   bool _done = false;
-  bool _requiresTotpSetup = false;
 
   @override
   void initState() {
@@ -243,23 +241,6 @@ class _RoleRouterState extends State<_RoleRouter> {
       return;
     }
 
-    if (currentUser != null) {
-      final factors = await currentUser.multiFactor.getEnrolledFactors();
-      final hasTotp = factors.any(
-        (factor) => factor.factorId == 'totp',
-      );
-      if (!hasTotp) {
-        if (mounted) {
-          setState(() {
-            _requiresTotpSetup = true;
-            _done = true;
-          });
-        }
-        FlutterNativeSplash.remove();
-        return;
-      }
-    }
-
     if (!mounted) return;
 
     // Step 3 — initialize the store for this user.
@@ -286,19 +267,6 @@ class _RoleRouterState extends State<_RoleRouter> {
 
   @override
   Widget build(BuildContext context) {
-    if (_requiresTotpSetup) {
-      return TotpEnrollmentPage(
-        onEnrolled: () {
-          if (!mounted) return;
-          setState(() {
-            _requiresTotpSetup = false;
-            _done = false;
-          });
-          _resolveAndInit();
-        },
-      );
-    }
-
     if (!_done) return const _LoadingScaffold();
 
     return _role == 'admin' ? const AdminBottomNavbar() : BottomNavbar();
