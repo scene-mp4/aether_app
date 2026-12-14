@@ -5,81 +5,92 @@ import '/stores/app_data_store.dart';
 import '/models/tracker_reading.dart';
 import '/models/tracker_info.dart';
 import 'notifications_screen.dart';
-
-// ── Validated OLS predictor ────────────────────────────────────────────────
-// Coefficients trained on Philippine Cities Air Quality Dataset (Jan 2026)
-// Metro Manila subset — 8,052 rows, 80/20 time-ordered split
-// Algorithm: WMA (window=6) + OLS Linear Regression, 12 lag features
+// ── Validated next-hour forecaster ──────────────────────────────────────────
+// PM2.5 and PM10 : "current reading + a small learned correction"
+//     forecast = nowWeight x now  +  sum( coef[i] x smoothed[i] )
+//     now         = the latest HOURLY average
+//     smoothed[i] = weighted moving average (window 6) of the hourly values, i hours back
+//     The weights were learned from about 2 million hourly records (Beijing, India,
+//     Delhi, Metro Manila) - see the validation card. Needs 17 consecutive hours.
+// CO and O3      : persistence - the forecast is simply the current reading, because the
+//     learned models did not beat that simple guess in most regions.
 class _ValidatedPredictor {
-  // CO (ppm) — R²=0.976  MAE=0.002  RMSE=0.003  Acc=100.0%
-  static const List<double> _coCoefficients = [
-    0.654897, 0.119985, -0.042330, 0.118570, 0.054561, -0.030831,
-    -0.028214, -0.026867, 0.119642, 0.750328, -0.116793, -0.576634,
-  ];
-  static const double _coIntercept = 0.000674;
-
-  // PM2.5 (µg/m³) — R²=0.982  MAE=0.277  RMSE=0.492  Acc=93.0%
+  // PM2.5 (µg/m³)
   static const List<double> _pm25Coefficients = [
-    0.799091, 0.119612, -0.027451, 0.038441, 0.042858, 0.004392,
-    -0.021527, -0.021508, 0.146410, 0.791745, -0.132273, -0.749746,
+    -0.007997, -0.010726, -0.010522, -0.007756, -0.003180, 0.002341,
+    0.007877, 0.012639, 0.016102, 0.018059, 0.018644, 0.018186,
   ];
-  static const double _pm25Intercept = 0.098882;
+  static const double _pm25NowWeight = 0.946331;
 
-  // PM10 (µg/m³) — R²=0.979  MAE=0.398  RMSE=0.650  Acc=100.0%
+  // PM10 (µg/m³)
   static const List<double> _pm10Coefficients = [
-    0.759810, 0.128370, -0.003119, 0.052406, -0.017308, -0.003729,
-    0.012009, -0.026252, 0.164243, 0.765050, -0.133169, -0.709590,
+    -0.015138, -0.019698, -0.017950, -0.011193, -0.001596, 0.008426,
+    0.016566, 0.021241, 0.021899, 0.019035, 0.013988, 0.008406,
   ];
-  static const double _pm10Intercept = 0.164367;
+  static const double _pm10NowWeight = 0.956013;
 
-  // O3 (ppb) — R²=0.989  MAE=0.559  RMSE=0.857  Acc=89.9%
-  static const List<double> _o3Coefficients = [
-    0.850705, 0.084997, -0.012563, 0.100550, -0.026821, -0.048570,
-    0.048086, -0.000959, 0.105183, 0.805447, -0.121350, -0.796036,
-  ];
-  static const double _o3Intercept = 0.476386;
+  static const int _wmaWindow = 6;
+  static const int _lags      = 12;
 
-  static const int _nLags   = 12;
-  static const int _wmaWin  = 6;
+  /// Consecutive hourly values required: window - 1 + lags = 17.
+  static const int minHours = _wmaWindow - 1 + _lags;
 
-  // Apply WMA smoothing (mirrors Python preprocessing)
-  static List<double> _applyWMA(List<double> values) {
-    final smoothed = <double>[];
-    for (int i = 0; i < values.length; i++) {
-      final start = (i - _wmaWin + 1).clamp(0, i);
-      final window = values.sublist(start, i + 1);
-      final n = window.length;
-      double weightedSum = 0, totalWeight = 0;
-      for (int k = 0; k < n; k++) {
-        final weight  = (k + 1).toDouble();
-        weightedSum  += window[k] * weight;
-        totalWeight  += weight;
-      }
-      smoothed.add(weightedSum / totalWeight);
+  /// One average per clock hour, oldest first. Only the most recent run of
+  /// consecutive hours is kept, because the models were trained on gap-free data.
+  static List<double> hourlySeries(
+      List<TrackerReading> readings, double Function(TrackerReading) pick) {
+    final sums   = <DateTime, double>{};
+    final counts = <DateTime, int>{};
+    for (final r in readings) {
+      final t = r.timestamp;
+      final h = DateTime(t.year, t.month, t.day, t.hour);
+      sums[h]   = (sums[h] ?? 0) + pick(r);
+      counts[h] = (counts[h] ?? 0) + 1;
     }
-    return smoothed;
+    final hours = sums.keys.toList()..sort();
+    if (hours.isEmpty) return const [];
+    var start = hours.length - 1;
+    while (start > 0 &&
+        hours[start].difference(hours[start - 1]).inMinutes == 60) {
+      start--;
+    }
+    return [
+      for (int i = start; i < hours.length; i++)
+        sums[hours[i]]! / counts[hours[i]]!,
+    ];
   }
 
-  // Core prediction calculator utilizing coefficients
-  static double _predict(List<double> readings, List<double> coefficients, double intercept) {
-    if (readings.length < _nLags) return readings.isNotEmpty ? readings.last : 0.0;
-
-    final smoothed = _applyWMA(readings);
-    final recent   = smoothed.length >= _nLags
-        ? smoothed.sublist(smoothed.length - _nLags)
-        : smoothed;
-
-    double result = intercept;
-    for (int i = 0; i < recent.length && i < _nLags; i++) {
-      result += coefficients[i] * recent[recent.length - 1 - i];
+  // Weighted moving average ending at index [end]; newest value has the largest weight.
+  static double _wma(List<double> x, int end) {
+    var total = 0.0;
+    for (int k = 0; k < _wmaWindow; k++) {
+      total += (_wmaWindow - k) * x[end - k];
     }
-    return result.clamp(0.0, double.infinity);
+    return total / (_wmaWindow * (_wmaWindow + 1) / 2);
   }
 
-  static double predictCO(List<double> readings) => _predict(readings, _coCoefficients, _coIntercept);
-  static double predictPM25(List<double> readings) => _predict(readings, _pm25Coefficients, _pm25Intercept);
-  static double predictPM10(List<double> readings) => _predict(readings, _pm10Coefficients, _pm10Intercept);
-  static double predictO3(List<double> readings) => _predict(readings, _o3Coefficients, _o3Intercept);
+  static double? _anchored(
+      List<double> hourly, List<double> coef, double nowWeight) {
+    if (hourly.length < minHours) return null;
+    final last = hourly.length - 1;
+    var result = nowWeight * hourly[last];
+    for (int i = 0; i < _lags; i++) {
+      result += coef[i] * _wma(hourly, last - i);
+    }
+    return result < 0 ? 0 : result;
+  }
+
+  /// Next-hour PM2.5 for one tracker, or null if fewer than 17 consecutive hours exist.
+  static double? predictPM25(List<TrackerReading> readings) => _anchored(
+      hourlySeries(readings, (r) => r.pm25Ugm3),
+      _pm25Coefficients,
+      _pm25NowWeight);
+
+  /// Next-hour PM10 for one tracker, or null if fewer than 17 consecutive hours exist.
+  static double? predictPM10(List<TrackerReading> readings) => _anchored(
+      hourlySeries(readings, (r) => r.pm10Ugm3),
+      _pm10Coefficients,
+      _pm10NowWeight);
 }
 
 // PREDICTION ENGINE
@@ -518,61 +529,58 @@ class _AnalyticsNewPageState extends State<AnalyticsNewPage> {
       avgFor((r) => r.humidityPct,   floor: 0),
     ];
 
-    // Integrate multi-pollutant validated ML forecasts (overriding default trends)
+    // ── Validated forecasts (explained in the validation card) ────────────────
+    //   PM2.5, PM10 : current reading + small learned correction on hourly data
+    //                 (needs 17 consecutive hours, otherwise "not enough data")
+    //   CO, O3      : persistence - next hour is assumed to equal the current reading
     if (allHistory.isNotEmpty) {
-      for (final readings in allHistory) {
-        // 1. PM2.5 (Index 1)
-        final pm25Readings = readings.map((r) => r.pm25Ugm3).toList();
-        final predPM25 = _ValidatedPredictor.predictPM25(pm25Readings);
-        final nowPM25 = predictions[1].nowValue;
-        predictions[1] = _PredictionResult(
-          nowValue:      nowPM25,
-          predicted:     predPM25,
-          changePercent: nowPM25 > 0 ? ((predPM25 - nowPM25) / nowPM25) * 100 : 0.0,
-          rSquared:      0.9815,
-          trend:         predPM25 > nowPM25 ? 'rising' : (predPM25 < nowPM25 ? 'falling' : 'stable'),
-          reliable:      true,
-        );
-
-        // 2. PM10 (Index 2)
-        final pm10Readings = readings.map((r) => r.pm10Ugm3).toList();
-        final predPM10 = _ValidatedPredictor.predictPM10(pm10Readings);
-        final nowPM10 = predictions[2].nowValue;
-        predictions[2] = _PredictionResult(
-          nowValue:      nowPM10,
-          predicted:     predPM10,
-          changePercent: nowPM10 > 0 ? ((predPM10 - nowPM10) / nowPM10) * 100 : 0.0,
-          rSquared:      0.9789,
-          trend:         predPM10 > nowPM10 ? 'rising' : (predPM10 < nowPM10 ? 'falling' : 'stable'),
-          reliable:      true,
-        );
-
-        // 3. CO (Index 3)
-        final coReadings = readings.map((r) => r.coPpm).toList();
-        final predCO = _ValidatedPredictor.predictCO(coReadings);
-        final nowCO = predictions[3].nowValue;
-        predictions[3] = _PredictionResult(
-          nowValue:      nowCO,
-          predicted:     predCO,
-          changePercent: nowCO > 0 ? ((predCO - nowCO) / nowCO) * 100 : 0.0,
-          rSquared:      0.9763,
-          trend:         predCO > nowCO ? 'rising' : (predCO < nowCO ? 'falling' : 'stable'),
-          reliable:      true,
-        );
-
-        // 4. O3 (Index 5 - ppm to ppb context)
-        final o3Readings = readings.map((r) => r.o3Ppm * 1000).toList();
-        final predO3 = _ValidatedPredictor.predictO3(o3Readings);
-        final nowO3 = predictions[5].nowValue;
-        predictions[5] = _PredictionResult(
-          nowValue:      nowO3,
-          predicted:     predO3,
-          changePercent: nowO3 > 0 ? ((predO3 - nowO3) / nowO3) * 100 : 0.0,
-          rSquared:      0.9891,
-          trend:         predO3 > nowO3 ? 'rising' : (predO3 < nowO3 ? 'falling' : 'stable'),
-          reliable:      true,
+      // The reliability figure shown in the UI is the R² of the same method on
+      // held-out Metro Manila hours (next-hour forecasts) from the validation run.
+      _PredictionResult learned(
+          _PredictionResult base, List<double?> perTracker, double r2) {
+        final values = perTracker.whereType<double>().toList();
+        if (values.isEmpty) {
+          return _PredictionResult(
+            nowValue: base.nowValue,
+            predicted: base.nowValue,
+            changePercent: 0,
+            rSquared: 0,
+            trend: 'stable',
+            reliable: false,
+          );
+        }
+        final predicted = values.reduce((a, b) => a + b) / values.length;
+        final change = base.nowValue > 0
+            ? (predicted - base.nowValue) / base.nowValue * 100
+            : 0.0;
+        return _PredictionResult(
+          nowValue: base.nowValue,
+          predicted: predicted,
+          changePercent: change,
+          rSquared: r2,
+          trend: change > 8 ? 'rising' : change < -8 ? 'falling' : 'stable',
+          reliable: true,
         );
       }
+
+      _PredictionResult persistence(_PredictionResult base, double r2) =>
+          identical(base, _PredictionResult.empty)
+              ? base
+              : _PredictionResult(
+                  nowValue: base.nowValue,
+                  predicted: base.nowValue,
+                  changePercent: 0,
+                  rSquared: r2,
+                  trend: 'stable',
+                  reliable: true,
+                );
+
+      predictions[1] = learned(predictions[1],
+          allHistory.map(_ValidatedPredictor.predictPM25).toList(), 0.887);
+      predictions[2] = learned(predictions[2],
+          allHistory.map(_ValidatedPredictor.predictPM10).toList(), 0.910);
+      predictions[3] = persistence(predictions[3], 0.948); // CO
+      predictions[5] = persistence(predictions[5], 0.920); // O3
     }
 
     return predictions;
@@ -1286,8 +1294,8 @@ class _AnalyticsNewPageState extends State<AnalyticsNewPage> {
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // ML VALIDATION CARD
-// Shows dataset provenance, regression metrics, and confusion matrix from
-// the offline Python validation run on the UCI Air Quality Dataset.
+// Plain-language summary of how the forecaster was validated: data sources,
+// class balance, and model-vs-naive R² per region (offline Python run).
 // ═══════════════════════════════════════════════════════════════════════════════
 
 class _MLValidationCard extends StatefulWidget {
@@ -1300,49 +1308,61 @@ class _MLValidationCard extends StatefulWidget {
 class _MLValidationCardState extends State<_MLValidationCard> {
   bool _expanded = false;
 
-  bool get _isDark => Theme.of(context).brightness == Brightness.dark;
+  static const _ink    = Color(0xFF0F172A);
+  static const _muted  = Color(0xFF64748B);
+  static const _faint  = Color(0xFF94A3B8);
+  static const _line   = Color(0xFFE2E8F0);
+  static const _accent = Color(0xFF7C3AED);
 
-  Color get _primaryTextColor =>
-      _isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A);
-
-  Color get _secondaryTextColor =>
-      _isDark ? const Color(0xFF9AAAC0) : const Color(0xFF64748B);
-
-  // Confusion matrix from the Python validation run
-  // Rows = actual class, Cols = predicted class
-  // Order: Good, Moderate, Unhealthy, Hazardous
-  // PM2.5 confusion matrix (most informative — has Good + Moderate classes)
-  // CO and PM10 are 100% Good in Metro Manila Jan 2026 data
-  static const List<List<int>> _cm = [
-    [1342, 65, 0, 0],
-    [  48,153, 0, 0],
-    [   0,  0, 0, 0],
-    [   0,  0, 0, 0],
+  // Rows = actual class, columns = predicted class
+  // (Good, Moderate, Unhealthy, Hazardous). Produced by
+  // aether_ml_validation_multi.py using the exact coefficients shipped in
+  // _ValidatedPredictor, on Metro Manila's held-out final 20%.
+  static const List<List<int>> _cmPm25Manila = [
+    [869, 12, 0, 0],
+    [31, 79, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
   ];
-  static const List<String> _classes = [
-    'Good', 'Moderate', 'Unhealthy', 'Hazardous'
+  // Row-normalised confusion matrices for the pooled anchored model on the
+  // held-out hours of all regions combined (each row sums to ~1, so the
+  // diagonal is the recall for that class). Read from the Colab figure
+  // "Normalized AQI Classification Confusion Matrices (Test Data)".
+  static const List<List<double>> _cmPm25All = [
+    [0.67, 0.31, 0.01, 0.00],
+    [0.06, 0.81, 0.12, 0.01],
+    [0.00, 0.18, 0.65, 0.17],
+    [0.00, 0.01, 0.08, 0.91],
   ];
-  static const List<Color> _classColors = [
-    Color(0xFF22C55E),
-    Color(0xFFEAB308),
-    Color(0xFFF97316),
-    Color(0xFFEF4444),
+  static const List<List<double>> _cmPm10All = [
+    [0.86, 0.14, 0.00, 0.00],
+    [0.06, 0.88, 0.06, 0.00],
+    [0.00, 0.18, 0.73, 0.08],
+    [0.00, 0.01, 0.18, 0.80],
   ];
+  static const List<List<double>> _cmCoAll = [
+    [1.00, 0.00, 0.00, 0.00],
+    [0.20, 0.76, 0.02, 0.01],
+    [0.16, 0.32, 0.14, 0.39],
+    [0.11, 0.09, 0.09, 0.71],
+  ];
+  static const List<List<double>> _cmO3All = [
+    [0.99, 0.01, 0.00, 0.00],
+    [0.19, 0.61, 0.18, 0.02],
+    [0.06, 0.16, 0.51, 0.27],
+    [0.03, 0.03, 0.10, 0.85],
+  ];
+  static const _classNames = ['Good', 'Moderate', 'Unhealthy', 'Hazardous'];
 
   @override
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
+        color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: _isDark
-              ? const Color(0xFF263449)
-              : const Color(0xFFE2E8F0),
-        ),
+        border: Border.all(color: _line),
       ),
       child: Column(children: [
-        // Header
         InkWell(
           borderRadius: BorderRadius.circular(14),
           onTap: () => setState(() => _expanded = !_expanded),
@@ -1352,25 +1372,24 @@ class _MLValidationCardState extends State<_MLValidationCard> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF7C3AED).withOpacity(0.1),
+                  color: _accent.withOpacity(0.1),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: const Icon(Icons.science_outlined,
-                    color: Color(0xFF7C3AED), size: 20),
+                    color: _accent, size: 20),
               ),
               const SizedBox(width: 12),
-              Expanded(
+              const Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('ML Model Validation',
+                    Text('Forecast Model Metrics',
                         style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.bold,
-                            color: _primaryTextColor)),
-                    Text('WMA + OLS · Philippine Cities AQ Dataset',
-                        style: TextStyle(
-                            fontSize: 11, color: Color(0xFF94A3B8))),
+                            color: _ink)),
+                    Text('Linear Regression Model trained from India, Philippines, Italy, and Beijing Air Quality Datasets',
+                        style: TextStyle(fontSize: 11, color: _faint)),
                   ],
                 ),
               ),
@@ -1378,115 +1397,64 @@ class _MLValidationCardState extends State<_MLValidationCard> {
                 _expanded
                     ? Icons.keyboard_arrow_up
                     : Icons.keyboard_arrow_down,
-                color: const Color(0xFF94A3B8),
+                color: _faint,
               ),
             ]),
           ),
         ),
-
         if (_expanded) ...[
-          Divider(
-            height: 1,
-            color: _isDark
-                ? const Color(0xFF334155)
-                : const Color(0xFFF1F5F9),
-          ),
+          const Divider(height: 1, color: Color(0xFFF1F5F9)),
           Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-
-                // Dataset info
-                Text('DATASET',
+                _heading('CONFUSION MATRICES FOR ALL REGIONS'),
+                _para('The confusion matrices below show the confusion matrix for the validation done on the 5 data sets for PM2.5 and PM10. Red cells show mistakes made by the model compared to real data, while blue cells the amount of data that the model was able to successfully predict.'),
+                const Text('PM2.5',
                     style: TextStyle(
-                        fontSize: 10,
+                        fontSize: 11,
                         fontWeight: FontWeight.bold,
-                        color: _secondaryTextColor,
-                        letterSpacing: 0.8)),
-                const SizedBox(height: 8),
-                _infoRow('Name',     'Philippine Cities AQ Dataset'),
-                _infoRow('Source',   'kaggle.com/bwandowando'),
-                _infoRow('Location', 'Metro Manila, Philippines'),
-                _infoRow('Period',   'January 2026'),
-                _infoRow('Samples',  '8,052 (Metro Manila subset)'),
-                _infoRow('Split',    '80% train (6,431) / 20% test (1,608)'),
-                const SizedBox(height: 16),
-
-                // Regression metrics
-                Text('REGRESSION METRICS',
-                    style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: _secondaryTextColor,
-                        letterSpacing: 0.8)),
-                const SizedBox(height: 8),
-                // Per-pollutant metrics from Philippine Cities validation
-                Row(children: [
-                  _metricChip('CO R²',    '0.976', const Color(0xFF7C3AED)),
-                  const SizedBox(width: 6),
-                  _metricChip('PM2.5 R²', '0.982', const Color(0xFF2563EB)),
-                ]),
-                const SizedBox(height: 6),
-                Row(children: [
-                  _metricChip('PM10 R²',  '0.979', const Color(0xFF0891B2)),
-                  const SizedBox(width: 6),
-                  _metricChip('O3 R²',    '0.989', const Color(0xFF7C3AED)),
-                ]),
-                const SizedBox(height: 6),
-                Row(children: [
-                  _metricChip('CO Acc',    '100%',  const Color(0xFF16A34A)),
-                  const SizedBox(width: 6),
-                  _metricChip('PM2.5 Acc', '93.0%', const Color(0xFF16A34A)),
-                  const SizedBox(width: 6),
-                  _metricChip('O3 Acc',    '89.9%', const Color(0xFF16A34A)),
-                ]),
-                const SizedBox(height: 16),
-
-                // Confusion matrix
-                const Text('CONFUSION MATRIX — PM2.5 (TEST SET)',
-                    style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF64748B),
-                        letterSpacing: 0.8)),
+                        color: _ink)),
                 const SizedBox(height: 4),
-                Text(
-                  'Rows = Actual class · Columns = Predicted class',
-                  style: TextStyle(
-                    fontSize: 10,
-                    color: _secondaryTextColor,
-                  ),
-                ),
+                _confusionMatrix(_cmPm25All, normalized: true),
                 const SizedBox(height: 10),
-                _buildConfusionMatrix(),
-                const SizedBox(height: 16),
-
-                // Algorithm note
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: const Text(
-                    'Algorithm: Weighted Moving Average (WMA, window=6) '
-                    'preprocessing followed by Ordinary Least Squares (OLS) '
-                    'linear regression with 12 lag features. '
-                    'All pollutant forecasts (CO, PM2.5, PM10, O3) use '
-                    'coefficients validated on the Philippine Cities Air Quality '
-                    'Dataset (Metro Manila, January 2026, 8,052 readings). '
-                    'The confusion matrix shown is for PM2.5 — the most '
-                    'discriminating pollutant in the Metro Manila dataset. '
-                    'CO and PM10 achieved 100% accuracy as readings stayed '
-                    'within the Good range throughout the validation period.',
+                const Text('PM10',
                     style: TextStyle(
-                        fontSize: 10,
-                        color: Color(0xFF64748B),
-                        height: 1.4),
-                  ),
-                ),
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: _ink)),
+                const SizedBox(height: 4),
+                _confusionMatrix(_cmPm10All, normalized: true),
+                const SizedBox(height: 10),
+                const Text('CO',
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: _ink)),
+                const SizedBox(height: 4),
+                _confusionMatrix(_cmCoAll, normalized: true),
+                const SizedBox(height: 10),
+                const Text('O₃',
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: _ink)),
+                const SizedBox(height: 4),
+                _confusionMatrix(_cmO3All, normalized: true),
+                _heading('LIMITS'),
+                _bullet('The learned correction is only slightly better than the '
+                    'simple guess. The finding is that a simple method holds up '
+                    'across very different regions.'),
+                _bullet('A model trained on Manila data alone did better in '
+                    'Manila (PM2.5 R² 0.963 vs 0.885), so learning from each '
+                    "tracker's own history is the natural next step."),
+                _bullet('The Metro Manila dataset appears to be modelled rather '
+                    'than sensor data, and covers one month.'),
+                _bullet('Very few CO hours reach Unhealthy in any dataset (most '
+                    'come from a single station), so CO could not be balanced.'),
+                _bullet('Models were trained on hourly data, so a forecast needs '
+                    '17 consecutive hours of tracker readings.'),
               ],
             ),
           ),
@@ -1495,130 +1463,149 @@ class _MLValidationCardState extends State<_MLValidationCard> {
     );
   }
 
-  Widget _infoRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Row(children: [
-        SizedBox(
-          width: 72,
-          child: Text(label,
-              style: const TextStyle(
-                  fontSize: 11, color: Color(0xFF94A3B8))),
-        ),
+  Widget _confusionMatrix(List<List<num>> cm, {bool normalized = false}) {
+    final double maxV = normalized
+        ? 1.0
+        : cm
+            .expand((r) => r)
+            .fold<num>(1, (a, b) => b > a ? b : a)
+            .toDouble();
+    Widget cell(String text,
+            {Color bg = Colors.transparent,
+            Color fg = _ink,
+            bool bold = false,
+            int flex = 2}) =>
         Expanded(
-          child: Text(value,
-              style: TextStyle(
-                  fontSize: 11,
-                  color: _primaryTextColor,
-                  fontWeight: FontWeight.w500)),
-        ),
-      ]),
-    );
-  }
-
-  Widget _metricChip(String label, String value, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withOpacity(0.25)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label,
-              style: TextStyle(
-                  fontSize: 9,
-                  color: color,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.3)),
-          Text(value,
-              style: TextStyle(
-                  fontSize: 13,
-                  color: color,
-                  fontWeight: FontWeight.bold)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildConfusionMatrix() {
-    final maxVal = _cm
-        .expand((r) => r)
-        .reduce((a, b) => a > b ? a : b)
-        .toDouble();
-
-    return Column(children: [
-      // Column headers
-      Row(children: [
-        const SizedBox(width: 78),
-        ..._classes.asMap().entries.map((e) => Expanded(
-              child: Center(
-                child: Text(e.value,
-                    style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.bold,
-                        color: _classColors[e.key]),
-                    overflow: TextOverflow.ellipsis),
-              ),
-            )),
-      ]),
-      const SizedBox(height: 4),
-      // Matrix rows
-      ..._classes.asMap().entries.map((rowEntry) {
-        final rowIdx = rowEntry.key;
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: Row(children: [
-            SizedBox(
-              width: 78,
-              child: Text(rowEntry.value,
-                  style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.bold,
-                      color: _classColors[rowIdx]),
-                  overflow: TextOverflow.ellipsis),
-            ),
-            ..._classes.asMap().entries.map((colEntry) {
-              final colIdx   = colEntry.key;
-              final count    = _cm[rowIdx][colIdx];
-              final isDiag   = rowIdx == colIdx;
-              final intensity = maxVal > 0 ? count / maxVal : 0.0;
-              final bgColor  = isDiag
-                  ? Color.lerp(const Color(0xFFEFF6FF),
-                      const Color(0xFF2563EB), intensity)!
-                  : Color.lerp(Colors.white,
-                      const Color(0xFFFEE2E2), intensity)!;
-              final textColor = isDiag && intensity > 0.5
-                  ? Colors.white
-                  : const Color(0xFF0F172A);
-
-              return Expanded(
-                child: Container(
-                  height: 36,
-                  margin: const EdgeInsets.only(right: 2),
-                  decoration: BoxDecoration(
-                    color: bgColor,
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(
-                        color: isDiag
-                            ? const Color(0xFF2563EB).withOpacity(0.3)
-                            : const Color(0xFFE2E8F0)),
-                  ),
-                  child: Center(
-                    child: Text('$count',
-                        style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: textColor)),
-                  ),
-                ),
-              );
-            }),
-          ]),
+          flex: flex,
+          child: Container(
+            height: 34,
+            margin: const EdgeInsets.all(1),
+            decoration: BoxDecoration(
+                color: bg, borderRadius: BorderRadius.circular(4)),
+            alignment: Alignment.center,
+            child: Text(text,
+                style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: bold ? FontWeight.bold : FontWeight.w500,
+                    color: fg)),
+          ),
         );
-      }),
+    return Column(children: [
+      Row(children: [
+        cell('Actual / Forecast', fg: _muted, flex: 3),
+        for (final c in _classNames) cell(c, fg: _muted, bold: true),
+      ]),
+      for (int i = 0; i < 4; i++)
+        Row(children: [
+          cell(_classNames[i], fg: _muted, bold: true, flex: 3),
+          for (int j = 0; j < 4; j++)
+            () {
+              final v = cm[i][j];
+              final diag = i == j;
+              final double shade = v == 0 ? 0.0 : 0.15 + 0.85 * (v / maxV);
+              final base =
+                  diag ? const Color(0xFF2563EB) : const Color(0xFFEF4444);
+              return cell(normalized ? v.toStringAsFixed(2) : '$v',
+                  bg: v == 0
+                      ? const Color(0xFFF8FAFC)
+                      : base.withOpacity(shade.clamp(0.0, 1.0).toDouble()),
+                  fg: v != 0 && shade > 0.5 ? Colors.white : _ink,
+                  bold: diag);
+            }(),
+        ]),
+    ]);
+  }
+
+  Widget _classMetrics(List<List<int>> cm) {
+    final total = cm.expand((r) => r).fold<int>(0, (a, b) => a + b);
+    int diag = 0;
+    final rows = <List<String>>[];
+    for (int i = 0; i < 4; i++) {
+      final tp = cm[i][i];
+      diag += tp;
+      final actual = cm[i].fold<int>(0, (a, b) => a + b);
+      final predicted = cm.fold<int>(0, (a, r) => a + r[i]);
+      if (actual == 0 && predicted == 0) continue;
+      final p = predicted == 0 ? null : tp / predicted;
+      final r = actual == 0 ? null : tp / actual;
+      final f = (p == null || r == null || p + r == 0)
+          ? null
+          : 2 * p * r / (p + r);
+      String pct(double? v) => v == null ? 'n/a' : v.toStringAsFixed(2);
+      rows.add([_classNames[i], pct(p), pct(r), pct(f), '$actual']);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _table(['Class', 'Precision', 'Recall', 'F1', 'Hours'], rows,
+          flex: [3, 2, 2, 2, 2]),
+      const SizedBox(height: 4),
+      Text(
+          'Overall accuracy ${total == 0 ? 0 : (100 * diag / total).toStringAsFixed(1)}% '
+          'on $total hours. Precision = when it flags a class, how often it is '
+          'right. Recall = how many real hours of that class it caught.',
+          style: const TextStyle(fontSize: 10, color: _faint, height: 1.4)),
+    ]);
+  }
+
+  Widget _heading(String text) => Padding(
+        padding: const EdgeInsets.only(top: 14, bottom: 6),
+        child: Text(text,
+            style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                color: _muted,
+                letterSpacing: 0.8)),
+      );
+
+  Widget _para(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(text,
+            style: const TextStyle(fontSize: 12, color: _ink, height: 1.4)),
+      );
+
+  Widget _bullet(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 5),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 5, right: 8),
+              child: Icon(Icons.circle, size: 5, color: _faint),
+            ),
+            Expanded(
+              child: Text(text,
+                  style: const TextStyle(
+                      fontSize: 11, color: _muted, height: 1.4)),
+            ),
+          ],
+        ),
+      );
+
+  Widget _table(List<String> header, List<List<String>> rows,
+      {required List<int> flex}) {
+    Widget cell(String s, int fl, {bool bold = false, Color color = _ink}) =>
+        Expanded(
+          flex: fl,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Text(s,
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: bold ? FontWeight.bold : FontWeight.w500,
+                    color: color)),
+          ),
+        );
+    return Column(children: [
+      Row(children: [
+        for (int i = 0; i < header.length; i++)
+          cell(header[i], flex[i], bold: true, color: _muted),
+      ]),
+      const Divider(height: 1, color: _line),
+      for (final r in rows) ...[
+        Row(children: [
+          for (int i = 0; i < r.length; i++) cell(r[i], flex[i]),
+        ]),
+        const Divider(height: 1, color: Color(0xFFF1F5F9)),
+      ],
     ]);
   }
 }
