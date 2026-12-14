@@ -37,6 +37,48 @@ class _WifiProvisioningView extends StatefulWidget {
   State<_WifiProvisioningView> createState() => _WifiProvisioningViewState();
 }
 
+class _PasswordDialog extends StatefulWidget {
+  final String ssid;
+  const _PasswordDialog({required this.ssid});
+
+  @override
+  State<_PasswordDialog> createState() => _PasswordDialogState();
+}
+
+class _PasswordDialogState extends State<_PasswordDialog> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Connect to "${widget.ssid}"'),
+      content: TextField(
+        controller: _ctrl,
+        obscureText: true,
+        autofocus: true,
+        decoration: const InputDecoration(hintText: 'WiFi password'),
+        onSubmitted: (v) => Navigator.pop(context, v),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.pop(context, _ctrl.text),
+          child: const Text('Connect'),
+        ),
+      ],
+    );
+  }
+}
+
 class _WifiProvisioningViewState extends State<_WifiProvisioningView> {
   // Must match `service_name` on the ESP32 (PROV_<deviceId>).
   late final String _expectedServiceName = 'PROV_${widget.deviceId}';
@@ -50,6 +92,8 @@ class _WifiProvisioningViewState extends State<_WifiProvisioningView> {
   String? _statusMessage;
   bool _isError = false;
 
+  EspProvisioningState? _lastWifiState;
+
   @override
   void dispose() {
     _popCtrl.dispose();
@@ -58,6 +102,7 @@ class _WifiProvisioningViewState extends State<_WifiProvisioningView> {
 
   void _startScan(BuildContext context) {
     setState(() {
+      _lastWifiState = null;
       _statusMessage = 'Scanning for "${widget.deviceName}"…';
       _isError = false;
     });
@@ -77,34 +122,14 @@ class _WifiProvisioningViewState extends State<_WifiProvisioningView> {
         );
   }
 
-  Future<void> _promptPassphraseAndProvision(
-      BuildContext context, String ssid) async {
-    final passCtrl = TextEditingController();
-    final password = await showDialog<String>(
-      context: context,
-      builder: (dialogCtx) => AlertDialog(
-        title: Text('Connect to "$ssid"'),
-        content: TextField(
-          controller: passCtrl,
-          obscureText: true,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: 'WiFi password'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogCtx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(dialogCtx, passCtrl.text),
-            child: const Text('Connect'),
-          ),
-        ],
-      ),
-    );
-    passCtrl.dispose();
+Future<void> _promptPassphraseAndProvision(
+    BuildContext context, String ssid) async {
+  final password = await showDialog<String>(
+    context: context,
+    builder: (_) => _PasswordDialog(ssid: ssid),
+  );
 
-    if (password == null || !context.mounted) return;
+  if (password == null || !context.mounted) return;
 
     setState(() {
       _statusMessage = 'Sending WiFi credentials for "$ssid"…';
@@ -134,6 +159,7 @@ class _WifiProvisioningViewState extends State<_WifiProvisioningView> {
         break;
       case EspProvisioningStatus.wifiScanned:
         setState(() {
+          _lastWifiState = state;
           _statusMessage = 'Choose a WiFi network for "${widget.deviceName}".';
           _isError = false;
         });
@@ -184,6 +210,10 @@ class _WifiProvisioningViewState extends State<_WifiProvisioningView> {
         builder: (context, state) {
           final isBusy = state.status == EspProvisioningStatus.deviceChosen ||
               state.status == EspProvisioningStatus.networkChosen;
+
+          final wifiNetworks = state.wifiNetworks.isNotEmpty
+              ? state.wifiNetworks
+              : (_lastWifiState?.wifiNetworks ?? state.wifiNetworks);
 
           return SingleChildScrollView(
             padding: const EdgeInsets.all(16),
@@ -301,14 +331,14 @@ class _WifiProvisioningViewState extends State<_WifiProvisioningView> {
                 ],
 
                 // ── WiFi networks found ─────────────────────────────────────
-                if (state.wifiNetworks.isNotEmpty) ...[
+                if (wifiNetworks.isNotEmpty) ...[
                   const Text('Available WiFi Networks',
                       style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
                           color: Color(0xFF334155))),
                   const SizedBox(height: 8),
-                  ...state.wifiNetworks.map((network) {
+                  ...wifiNetworks.map((network) {
                     return Card(
                       margin: const EdgeInsets.only(bottom: 8),
                       child: ListTile(
