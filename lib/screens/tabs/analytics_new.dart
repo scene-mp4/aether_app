@@ -1340,6 +1340,18 @@ class _MLValidationCardState extends State<_MLValidationCard> {
     [0.00, 0.18, 0.73, 0.08],
     [0.00, 0.01, 0.18, 0.80],
   ];
+  static const List<List<double>> _cmCoAll = [
+    [1.00, 0.00, 0.00, 0.00],
+    [0.20, 0.76, 0.02, 0.01],
+    [0.16, 0.32, 0.14, 0.39],
+    [0.11, 0.09, 0.09, 0.71],
+  ];
+  static const List<List<double>> _cmO3All = [
+    [0.99, 0.01, 0.00, 0.00],
+    [0.19, 0.61, 0.18, 0.02],
+    [0.06, 0.16, 0.51, 0.27],
+    [0.03, 0.03, 0.10, 0.85],
+  ];
   static const _classNames = ['Good', 'Moderate', 'Unhealthy', 'Hazardous'];
 
   @override
@@ -1414,6 +1426,22 @@ class _MLValidationCardState extends State<_MLValidationCard> {
                         color: _ink)),
                 const SizedBox(height: 4),
                 _confusionMatrix(_cmPm10All, normalized: true),
+                const SizedBox(height: 10),
+                const Text('CO',
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: _ink)),
+                const SizedBox(height: 4),
+                _confusionMatrix(_cmCoAll, normalized: true),
+                const SizedBox(height: 10),
+                const Text('O₃',
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: _ink)),
+                const SizedBox(height: 4),
+                _confusionMatrix(_cmO3All, normalized: true),
                 _heading('LIMITS'),
                 _bullet('The learned correction is only slightly better than the '
                     'simple guess. The finding is that a simple method holds up '
