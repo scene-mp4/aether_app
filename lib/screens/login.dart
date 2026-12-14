@@ -18,6 +18,13 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isLoading = false;
   bool _obscurePassword = true;
 
+  @override
+  void dispose() {
+    emailField.dispose();
+    passwordField.dispose();
+    super.dispose();
+  }
+
   // Helper method to show quick feedback messages
   void _showSnackBar(String message) {
     ScaffoldMessenger.of(
@@ -100,35 +107,45 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Future<String?> _promptForAuthenticatorCode() {
+  Future<String?> _promptForAuthenticatorCode() async {
     final controller = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Two-factor verification'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          maxLength: 6,
-          decoration: const InputDecoration(
-            labelText: 'Authenticator code',
-            hintText: '6-digit code',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, controller.text.trim()),
-            child: const Text('Verify'),
-          ),
-        ],
-      ),
-    ).whenComplete(controller.dispose);
+    ModalRoute<dynamic>? dialogRoute;
+    try {
+      final code = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) {
+          dialogRoute = ModalRoute.of(dialogContext);
+          return AlertDialog(
+            title: const Text('Two-factor verification'),
+            content: TextField(
+              controller: controller,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              maxLength: 6,
+              decoration: const InputDecoration(
+                labelText: 'Authenticator code',
+                hintText: '6-digit code',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.pop(dialogContext, controller.text.trim()),
+                child: const Text('Verify'),
+              ),
+            ],
+          );
+        },
+      );
+      await dialogRoute?.completed;
+      return code;
+    } finally {
+      controller.dispose();
+    }
   }
 
   @override
