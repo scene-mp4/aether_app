@@ -594,7 +594,7 @@ class _SettingsTabState extends State<SettingsNewPage> {
   }
 
   /// About Us Dropdown
-  Widget _buildAboutUsDropdown(Color primaryColor) {
+Widget _buildAboutUsDropdown(Color primaryColor) {
     return _baseExpansionTile(
       title: 'About us',
       icon: Icons.shield_outlined,
@@ -606,7 +606,28 @@ class _SettingsTabState extends State<SettingsNewPage> {
             "Empowering Communities Through Real-Time Air Quality Insights",
           ),
           _bodyText(
-            "AETHER is an innovative IoT-based air quality tracking system designed to bridge the gap between air pollutant data and senior citizen health.",
+            "AETHER is an innovative IoT-based air quality tracking system designed to bridge the gap between air pollutant data and senior citizen health. Developed by researchers from the College of Computer Studies at the Technological Institute of the Philippines – Quezon City, AETHER pairs a custom multi-sensor IoT monitoring unit with an Android mobile application tailored for senior healthcare facility caregivers.",
+          ),
+          _sectionTitle("Our Mission & Purpose"),
+          _bodyText(
+            "Older adults are particularly vulnerable to respiratory and cardiovascular complications caused by indoor air pollutants. AETHER provides localized, near real-time indoor environmental visibility—tracking PM1.0, PM2.5, PM10, Carbon Monoxide (CO), Carbon Dioxide (CO₂), Ozone (O₃), temperature, and humidity—to help facility staff respond proactively before air quality reaches unsafe thresholds.",
+          ),
+          _sectionTitle("Key Capabilities"),
+          _bulletPoint(
+            "Real-Time AQI & Pollutant Tracking: ",
+            "Continuous monitoring calculated using the US EPA NowCast algorithm and calibrated via Power-Law Regression.",
+          ),
+          _bulletPoint(
+            "1-Hour Predictive Analytics: ",
+            "Short-term forecasting powered by Weighted Moving Average (WMA) and Ordinary Least Squares (OLS) Regression to help caregivers anticipate sudden pollutant spikes.",
+          ),
+          _bulletPoint(
+            "Actionable Guidance & AI Assistance: ",
+            "Automated pollutant-specific alerts, a built-in Health Supervising Manual, and an integrated Google Gemini AI Assistant to help staff interpret readings quickly.",
+          ),
+          _sectionTitle("Development Team"),
+          _bodyText(
+            "Alvin Ken R. Dela Cruz, Edward F. Gaspar, Clarence Joaquin M. Gatapia, Stephen Andrei M. Gonzales",
           ),
         ],
       ),
@@ -622,10 +643,49 @@ class _SettingsTabState extends State<SettingsNewPage> {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _bodyText("Last Updated: March 2026"),
-          _sectionTitle("Data We Collect"),
+          _bodyText("Last Updated: November 2026"),
+          _sectionTitle("1. Data We Collect"),
           _bodyText(
-            "User Profile Information: Name and email stored via Firebase Authentication.",
+            "To deliver real-time environmental monitoring and account management, AETHER collects and processes the following information:",
+          ),
+          _bulletPoint(
+            "User Profile Information: ",
+            "Username, email address, and encrypted authentication credentials managed via Firebase Authentication.",
+          ),
+          _bulletPoint(
+            "Device & Environmental Telemetry: ",
+            "Real-time and historical sensor readings (PM1.0, PM2.5, PM10, CO, CO₂, O₃, temperature, and humidity), tracker names, and assigned room locations transmitted via Wi-Fi to Cloud Firestore.",
+          ),
+          _bulletPoint(
+            "App Preferences & Logs: ",
+            "Notification settings, theme preferences, and user-generated data export logs.",
+          ),
+          _sectionTitle("2. How We Use Your Data"),
+          _bodyText("Collected information is used strictly to:"),
+          _bulletPoint(
+            "Account & Role Access: ",
+            "Authenticate caregiver and administrator accounts and enforce role-based permissions.",
+          ),
+          _bulletPoint(
+            "Monitoring & Forecasting: ",
+            "Display real-time Air Quality Index (AQI) calculations, historical trends (1-day, 7-day, and 30-day views), and 1-hour pollutant forecasts.",
+          ),
+          _bulletPoint(
+            "Alerts & AI Context: ",
+            "Trigger live push notifications when unhealthy thresholds are detected and provide contextual environmental readings to the in-app AI Assistant when queried.",
+          ),
+          _sectionTitle("3. Data Security & Access Controls"),
+          _bulletPoint(
+            "Authentication Security: ",
+            "Passwords are encrypted and handled exclusively through Firebase Authentication; system administrators cannot view user passwords.",
+          ),
+          _bulletPoint(
+            "Role-Based Privacy: ",
+            "While administrators manage system configurations, user accounts, and device assignments, they cannot view, edit, or alter private tracker environmental readings.",
+          ),
+          _bulletPoint(
+            "Data Retention & Export: ",
+            "Users can compile and download their facility's historical air quality logs (CSV, PDF, or DOCX) for internal documentation and update or delete their profile via Settings.",
           ),
         ],
       ),
@@ -641,10 +701,44 @@ class _SettingsTabState extends State<SettingsNewPage> {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _bodyText("Last Updated: March 2026"),
-          _sectionTitle("Use of Service"),
+          _bodyText("Last Updated: November 2026"),
+          _sectionTitle("1. Use of Service"),
           _bodyText(
-            "AETHER is provided for educational and informational purposes.",
+            "AETHER is provided for educational, informational, and environmental monitoring purposes within senior healthcare facilities. By registering for an account and using the AETHER mobile application and IoT hardware, you agree to use the system responsibly to support indoor air quality awareness.",
+          ),
+          _sectionTitle("2. Non-Medical & Advisory Disclaimer"),
+          _bulletPoint(
+            "Not a Medical Device: ",
+            "AETHER is an environmental monitoring prototype and does not diagnose, treat, cure, or prevent any medical condition.",
+          ),
+          _bulletPoint(
+            "Professional Judgment Required: ",
+            "Health recommendations, advisories, and the Health Supervising Manual are based on established guidelines (US EPA, WHO, and ASHRAE). They are intended solely to assist caregivers in managing indoor ventilation and air quality and do not replace professional medical diagnosis or clinical protocols.",
+          ),
+          _sectionTitle("3. AI Chatbot Assistant Limitations"),
+          _bodyText(
+            "The integrated AETHER Assistant is powered by a Large Language Model (Google Gemini) injected with your tracker's current environmental context. Because AI-generated responses may occasionally contain inaccuracies or inconsistencies, caregivers must always double-check critical readings against the main dashboard and follow established facility emergency procedures.",
+          ),
+          _sectionTitle("4. System & Hardware Limitations"),
+          _bulletPoint(
+            "No Automated Air Purification: ",
+            "AETHER is strictly a monitoring and alerting system; it does not physically filter, purify, or alter indoor air.",
+          ),
+          _bulletPoint(
+            "Connectivity Dependency: ",
+            "Real-time data logging, cloud synchronization, and push alerts require an active Wi-Fi connection on the ESP32 hardware unit and internet access on the user's Android mobile device.",
+          ),
+          _bulletPoint(
+            "Forecasting Scope: ",
+            "Predictive analytics are limited to estimating pollutant trends up to one (1) hour ahead based on recent sensor data and should not be relied upon for long-term forecasting.",
+          ),
+          _bulletPoint(
+            "Sensor Calibration & Placement: ",
+            "Readings depend on proper indoor placement (away from direct air conditioning vents, kitchens, and chemical storage) and standard low-cost sensor tolerances.",
+          ),
+          _sectionTitle("5. Account Responsibilities"),
+          _bodyText(
+            "Users are responsible for maintaining the confidentiality of their login credentials and ensuring that tracker locations and alerts are properly configured for their assigned facility areas.",
           ),
         ],
       ),
@@ -699,6 +793,44 @@ class _SettingsTabState extends State<SettingsNewPage> {
       fontSize: 12,
       height: 1.4,
       color: Theme.of(context).colorScheme.onSurfaceVariant,
+    ),
+  );
+
+  Widget _bulletPoint(String boldPrefix, String text) => Padding(
+    padding: const EdgeInsets.only(top: 4, left: 4),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          "•  ",
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+        Expanded(
+          child: RichText(
+            text: TextSpan(
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.4,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+              children: [
+                TextSpan(
+                  text: boldPrefix,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+                TextSpan(text: text),
+              ],
+            ),
+          ),
+        ),
+      ],
     ),
   );
 }
