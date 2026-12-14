@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '/stores/app_data_store.dart';
 import '/models/tracker_reading.dart';
 import 'notifications_screen.dart';
@@ -232,6 +234,310 @@ class _SummaryNewPageState extends State<SummaryNewPage>
         .reduce((a, b) => a.isAfter(b) ? a : b);
   }
 
+
+@override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkAndShowTermsDialog();
+    });
+  }
+
+  Future<void> _checkAndShowTermsDialog() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+
+      final data = doc.data();
+      final bool hasAccepted = data?['accepted_terms'] == true;
+
+      if (!hasAccepted && mounted) {
+        _showTermsAndPrivacyDialog(user.uid);
+      }
+    } catch (e) {
+      // Fallback: show dialog if Firestore check fails
+      if (mounted) {
+        _showTermsAndPrivacyDialog(user.uid);
+      }
+    }
+  }
+
+  Future<void> _showTermsAndPrivacyDialog(String uid) async {
+    bool agreedPrivacy = false;
+    bool agreedTerms = false;
+    bool isSubmitting = false;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false, // Prevents closing by tapping outside
+      builder: (dialogContext) {
+        return PopScope(
+          canPop: false, // Prevents closing with Android hardware back button
+          child: StatefulBuilder(
+            builder: (context, setDialogState) {
+              final canProceed = agreedPrivacy && agreedTerms && !isSubmitting;
+
+              return AlertDialog(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                contentPadding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                title: Row(
+                  children: const [
+                    Icon(
+                      Icons.verified_user_outlined,
+                      color: Color(0xFF2563EB),
+                      size: 24,
+                    ),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        "Privacy Policy & Terms",
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                content: SizedBox(
+                  width: double.maxFinite,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        "Before accessing the AETHER dashboard, please review and agree to our policies:",
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF64748B),
+                          height: 1.35,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+
+                      // Scrollable Terms & Privacy Summary Box
+                      Container(
+                        height: 220,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: _isDark
+                              ? const Color(0xFF1E293B)
+                              : const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: _isDark
+                                ? const Color(0xFF334155)
+                                : const Color(0xFFE2E8F0),
+                          ),
+                        ),
+                        child: SingleChildScrollView(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                "Privacy Policy (Updated Nov 2026)",
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: _primaryTextColor,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                "• Data Collected: Account credentials (via Firebase Auth), indoor environmental telemetry (PM1.0, PM2.5, PM10, CO, CO₂, O₃, temperature, humidity) via Cloud Firestore, and notification preferences.\n"
+                                "• Security & Access: Passwords are encrypted. Administrators manage system settings but cannot view or alter private tracker readings.\n"
+                                "• Data Control: You may export facility logs (CSV, PDF, DOCX) or update/delete your account in Settings.",
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  height: 1.4,
+                                  color: _secondaryTextColor,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                "Terms & Conditions (Updated Nov 2026)",
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: _primaryTextColor,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                "• Non-Medical Disclaimer: AETHER is an environmental monitoring prototype for senior healthcare facilities. It does not diagnose, treat, or replace professional medical judgment.\n"
+                                "• AI Assistant Limits: Responses from the Google Gemini AI Assistant may occasionally contain inaccuracies; always verify critical readings on the dashboard.\n"
+                                "• System Scope: AETHER does not physically purify air, requires active Wi-Fi/internet, and limits predictive analytics to 1-hour forecasts.",
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  height: 1.4,
+                                  color: _secondaryTextColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Checkbox 1: Privacy Policy
+                      InkWell(
+                        onTap: () => setDialogState(
+                          () => agreedPrivacy = !agreedPrivacy,
+                        ),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 28,
+                              height: 32,
+                              child: Checkbox(
+                                value: agreedPrivacy,
+                                activeColor: const Color(0xFF2563EB),
+                                onChanged: (val) => setDialogState(
+                                  () => agreedPrivacy = val ?? false,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                "I have read and agree to the Privacy Policy.",
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: _primaryTextColor,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      // Checkbox 2: Terms & Conditions
+                      InkWell(
+                        onTap: () =>
+                            setDialogState(() => agreedTerms = !agreedTerms),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 28,
+                              height: 32,
+                              child: Checkbox(
+                                value: agreedTerms,
+                                activeColor: const Color(0xFF2563EB),
+                                onChanged: (val) => setDialogState(
+                                  () => agreedTerms = val ?? false,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                "I agree to the Terms and Conditions.",
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: _primaryTextColor,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                actions: [
+                  // Cancel Button -> Logs out and returns to LoginScreen via AuthGate
+                  TextButton(
+                    onPressed: isSubmitting
+                        ? null
+                        : () async {
+                            Navigator.of(dialogContext).pop();
+                            await this.context.read<AppDataStore>().clear();
+                            await FirebaseAuth.instance.signOut();
+                          },
+                    child: const Text(
+                      "Cancel",
+                      style: TextStyle(
+                        color: Color(0xFFEF4444),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+
+                  // Agree Button -> Enabled only when both checkboxes are checked
+                  ElevatedButton(
+                    onPressed: !canProceed
+                        ? null
+                        : () async {
+                            setDialogState(() => isSubmitting = true);
+                            try {
+                              await FirebaseFirestore.instance
+                                  .collection('users')
+                                  .doc(uid)
+                                  .set({
+                                    'accepted_terms': true,
+                                    'accepted_terms_at':
+                                        FieldValue.serverTimestamp(),
+                                  }, SetOptions(merge: true));
+
+                              if (dialogContext.mounted) {
+                                Navigator.of(dialogContext).pop();
+                              }
+                            } catch (e) {
+                              setDialogState(() => isSubmitting = false);
+                              if (mounted) {
+                                ScaffoldMessenger.of(this.context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Failed to save agreement: $e',
+                                    ),
+                                  ),
+                                );
+                              }
+                            }
+                          },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2563EB),
+                      disabledBackgroundColor: const Color(0xFFCBD5E1),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      elevation: 0,
+                    ),
+                    child: isSubmitting
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text(
+                            "Agree",
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+  
   @override
   void dispose() {
     _tabController.dispose();
