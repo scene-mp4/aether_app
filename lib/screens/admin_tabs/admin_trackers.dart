@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import '/stores/app_data_store.dart';
+import '/models/tracker_info.dart';
 import 'package:pollutracker_app/screens/tabs/notifications_screen.dart';
 import 'admin_theme.dart';
 
@@ -15,9 +16,9 @@ class AdminTrackersTab extends StatefulWidget {
 
 class _AdminTrackersTabState extends State<AdminTrackersTab> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  final _db              = FirebaseFirestore.instance;
+  final _db = FirebaseFirestore.instance;
   final _searchController = TextEditingController();
-  String _searchQuery    = '';
+  String _searchQuery = '';
 
   @override
   void dispose() {
@@ -31,25 +32,28 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
     required String trackerId,
     required String deviceName,
     required String location,
-    required String ownerId,
+    required List<String> ownerIds,
   }) async {
     if (trackerId.trim().isEmpty || deviceName.trim().isEmpty) return;
     try {
       await _db.collection('devices').doc(trackerId.trim()).set({
         'device_name': deviceName.trim(),
-        'location':    location.trim(),
-        'owner_id':    ownerId,
-        'active':      true,
-        'created_at':  FieldValue.serverTimestamp(),
+        'location': location.trim(),
+        'owner_ids': ownerIds,
+        'owner_id': ownerIds.isEmpty ? '' : ownerIds.first,
+        'active': true,
+        'created_at': FieldValue.serverTimestamp(),
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Tracker added successfully')));
+          const SnackBar(content: Text('Tracker added successfully')),
+        );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to add tracker: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to add tracker: $e')));
       }
     }
   }
@@ -58,22 +62,25 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
     required String docId,
     required String deviceName,
     required String location,
-    required String ownerId,
+    required List<String> ownerIds,
   }) async {
     try {
       await _db.collection('devices').doc(docId).update({
         'device_name': deviceName.trim(),
-        'location':    location.trim(),
-        'owner_id':    ownerId,
+        'location': location.trim(),
+        'owner_ids': ownerIds,
+        'owner_id': ownerIds.isEmpty ? '' : ownerIds.first,
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Tracker updated successfully')));
+          const SnackBar(content: Text('Tracker updated successfully')),
+        );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to update tracker: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to update tracker: $e')));
       }
     }
   }
@@ -84,19 +91,21 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
       builder: (_) => AlertDialog(
         title: const Text('Delete Tracker'),
         content: Text(
-            'Are you sure you want to delete "$docId"?\n\n'
-            'This will permanently remove the tracker document. '
-            'Historical readings will remain in the subcollections.'),
+          'Are you sure you want to delete "$docId"?\n\n'
+          'This will permanently remove the tracker document. '
+          'Historical readings will remain in the subcollections.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFEF4444)),
+              backgroundColor: const Color(0xFFEF4444),
+            ),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete',
-                style: TextStyle(color: Colors.white)),
+            child: const Text('Delete', style: TextStyle(color: Colors.white)),
           ),
         ],
       ),
@@ -105,13 +114,15 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
     try {
       await _db.collection('devices').doc(docId).delete();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Tracker deleted')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Tracker deleted')));
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to delete tracker: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to delete tracker: $e')));
       }
     }
   }
@@ -144,18 +155,23 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: const Color(0xFFFEF08A)),
               ),
-              child: Row(children: const [
-                Icon(Icons.warning_amber_rounded,
-                    color: Color(0xFFD97706), size: 16),
-                SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'This cannot be undone. The tracker device '
-                    'and its settings will not be affected.',
-                    style: TextStyle(fontSize: 11, color: Color(0xFF92400E)),
+              child: Row(
+                children: const [
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    color: Color(0xFFD97706),
+                    size: 16,
                   ),
-                ),
-              ]),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'This cannot be undone. The tracker device '
+                      'and its settings will not be affected.',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF92400E)),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -166,20 +182,27 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, 'raw'),
-            child: const Text('Raw readings only',
-                style: TextStyle(color: Color(0xFFD97706))),
+            child: const Text(
+              'Raw readings only',
+              style: TextStyle(color: Color(0xFFD97706)),
+            ),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, 'computed'),
-            child: const Text('Computed only',
-                style: TextStyle(color: Color(0xFFD97706))),
+            child: const Text(
+              'Computed only',
+              style: TextStyle(color: Color(0xFFD97706)),
+            ),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFEF4444)),
+              backgroundColor: const Color(0xFFEF4444),
+            ),
             onPressed: () => Navigator.pop(context, 'both'),
-            child: const Text('Delete all',
-                style: TextStyle(color: Colors.white)),
+            child: const Text(
+              'Delete all',
+              style: TextStyle(color: Colors.white),
+            ),
           ),
         ],
       ),
@@ -192,11 +215,13 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
       context: context,
       barrierDismissible: false,
       builder: (_) => const AlertDialog(
-        content: Row(children: [
-          CircularProgressIndicator(),
-          SizedBox(width: 16),
-          Text('Deleting readings…'),
-        ]),
+        content: Row(
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(width: 16),
+            Text('Deleting readings…'),
+          ],
+        ),
       ),
     );
 
@@ -222,17 +247,19 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
         Navigator.pop(context); // close progress dialog
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Deleted $deleted document${deleted == 1 ? '' : 's'} '
-                'from $trackerName'),
+            content: Text(
+              'Deleted $deleted document${deleted == 1 ? '' : 's'} '
+              'from $trackerName',
+            ),
           ),
         );
       }
     } catch (e) {
       if (mounted) {
         Navigator.pop(context); // close progress dialog
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Reset failed: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Reset failed: $e')));
       }
     }
   }
@@ -240,7 +267,9 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
   /// Deletes all documents in a subcollection in batches of 100.
   /// Returns the total number of documents deleted.
   Future<int> _deleteSubcollection(
-      String deviceId, String subcollection) async {
+    String deviceId,
+    String subcollection,
+  ) async {
     int total = 0;
     while (true) {
       final snap = await _db
@@ -272,12 +301,12 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
     return snap.docs.map((d) {
       final data = d.data() as Map<String, dynamic>;
       return {
-        'uid':         d.id,
-        'email':       data['email']        ?? d.id,
+        'uid': d.id,
+        'email': data['email'] ?? d.id,
         'displayName': data['display_name'] ?? data['email'] ?? d.id,
-        'role':        data['role']         ?? 'user',
+        'role': data['role'] ?? 'user',
       };
-    }).toList();
+    }).where((user) => user['role'] != 'admin').toList();
   }
 
   // ── Add / Edit tracker modal ───────────────────────────────────────────────
@@ -285,42 +314,41 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
     String? existingDocId,
     String? currentName,
     String? currentLocation,
-    String? currentOwnerId,
+    List<String>? currentOwnerIds,
   }) {
-    final isEditing       = existingDocId != null;
-    final idController    = TextEditingController(
-        text: isEditing ? existingDocId : '');
-    final nameController  = TextEditingController(
-        text: currentName     ?? '');
-    final locController   = TextEditingController(
-        text: currentLocation ?? '');
+    final isEditing = existingDocId != null;
+    final idController = TextEditingController(
+      text: isEditing ? existingDocId : '',
+    );
+    final nameController = TextEditingController(text: currentName ?? '');
+    final locController = TextEditingController(text: currentLocation ?? '');
 
     showDialog(
       context: context,
       barrierDismissible: true,
       builder: (ctx) => _TrackerModal(
-        isEditing:        isEditing,
-        existingDocId:    existingDocId,
-        idController:     idController,
-        nameController:   nameController,
-        locController:    locController,
-        initialOwnerId:   currentOwnerId ?? '',
-        fetchUsers:       _fetchUsers,
-        onSave: (ownerId) async {
+        isEditing: isEditing,
+        existingDocId: existingDocId,
+        idController: idController,
+        nameController: nameController,
+        locController: locController,
+        initialOwnerIds: currentOwnerIds ?? const [],
+        fetchUsers: _fetchUsers,
+        onSave: (ownerIds) async {
           Navigator.pop(ctx);
           if (isEditing) {
             await _editTracker(
-              docId:      existingDocId!,
+              docId: existingDocId!,
               deviceName: nameController.text,
-              location:   locController.text,
-              ownerId:    ownerId,
+              location: locController.text,
+              ownerIds: ownerIds,
             );
           } else {
             await _addTracker(
-              trackerId:  idController.text,
+              trackerId: idController.text,
               deviceName: nameController.text,
-              location:   locController.text,
-              ownerId:    ownerId,
+              location: locController.text,
+              ownerIds: ownerIds,
             );
           }
         },
@@ -331,10 +359,11 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-    key: _scaffoldKey, // Attach GlobalKey
-    backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-    endDrawer: const NotificationsScreen(), // Use real-time notifications drawer
-    body: SingleChildScrollView(
+      key: _scaffoldKey, // Attach GlobalKey
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      endDrawer:
+          const NotificationsScreen(), // Use real-time notifications drawer
+      body: SingleChildScrollView(
         child: Column(
           children: [
             _buildHeader(context),
@@ -350,24 +379,27 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
                         setState(() => _searchQuery = v.toLowerCase()),
                     decoration: InputDecoration(
                       hintText: 'Search trackers…',
-                      prefixIcon: const Icon(Icons.search,
-                          color: Color(0xFF64748B)),
+                      prefixIcon: const Icon(
+                        Icons.search,
+                        color: Color(0xFF64748B),
+                      ),
                       filled: true,
                       fillColor: adminCardColor(context),
                       hintStyle: TextStyle(
                         color: adminSecondaryTextColor(context),
                       ),
-                      contentPadding:
-                          const EdgeInsets.symmetric(vertical: 0),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 0),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide:
-                            BorderSide(color: adminBorderColor(context)),
+                        borderSide: BorderSide(
+                          color: adminBorderColor(context),
+                        ),
                       ),
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide:
-                            BorderSide(color: adminBorderColor(context)),
+                        borderSide: BorderSide(
+                          color: adminBorderColor(context),
+                        ),
                       ),
                     ),
                   ),
@@ -384,17 +416,14 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
                         .orderBy('device_name')
                         .snapshots(),
                     builder: (context, snap) {
-                      if (snap.connectionState ==
-                          ConnectionState.waiting) {
+                      if (snap.connectionState == ConnectionState.waiting) {
                         return const Padding(
                           padding: EdgeInsets.symmetric(vertical: 40),
-                          child: Center(
-                              child: CircularProgressIndicator()),
+                          child: Center(child: CircularProgressIndicator()),
                         );
                       }
                       if (snap.hasError) {
-                        return Center(
-                            child: Text('Error: ${snap.error}'));
+                        return Center(child: Text('Error: ${snap.error}'));
                       }
 
                       var docs = snap.data?.docs ?? [];
@@ -402,15 +431,14 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
                       // Apply search filter
                       if (_searchQuery.isNotEmpty) {
                         docs = docs.where((d) {
-                          final data =
-                              d.data() as Map<String, dynamic>;
+                          final data = d.data() as Map<String, dynamic>;
                           final name = (data['device_name'] ?? '')
                               .toString()
                               .toLowerCase();
                           final loc = (data['location'] ?? '')
                               .toString()
                               .toLowerCase();
-                          final id  = d.id.toLowerCase();
+                          final id = d.id.toLowerCase();
                           return name.contains(_searchQuery) ||
                               loc.contains(_searchQuery) ||
                               id.contains(_searchQuery);
@@ -421,9 +449,10 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
                         return const Padding(
                           padding: EdgeInsets.symmetric(vertical: 40),
                           child: Center(
-                            child: Text('No trackers found.',
-                                style: TextStyle(
-                                    color: Color(0xFF94A3B8))),
+                            child: Text(
+                              'No trackers found.',
+                              style: TextStyle(color: Color(0xFF94A3B8)),
+                            ),
                           ),
                         );
                       }
@@ -432,48 +461,42 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
                         builder: (context, store, _) {
                           return ListView.separated(
                             shrinkWrap: true,
-                            physics:
-                                const NeverScrollableScrollPhysics(),
+                            physics: const NeverScrollableScrollPhysics(),
                             itemCount: docs.length,
                             separatorBuilder: (_, __) =>
                                 const SizedBox(height: 12),
                             itemBuilder: (context, index) {
-                              final doc  = docs[index];
-                              final data =
-                                  doc.data() as Map<String, dynamic>;
-                              final docId   = doc.id;
-                              final name    =
-                                  data['device_name'] ?? 'Unnamed';
-                              final loc     =
-                                  data['location']    ?? 'No location';
-                              final ownerId =
-                                  data['owner_id']    ?? '';
+                              final doc = docs[index];
+                              final data = doc.data() as Map<String, dynamic>;
+                              final docId = doc.id;
+                              final name = data['device_name'] ?? 'Unnamed';
+                              final loc = data['location'] ?? 'No location';
+                              final ownerIds = TrackerInfo.ownerIdsFrom(data);
 
                               // Last update from AppDataStore latest reading
-                              final reading =
-                                  store.allReadingFor(docId);
+                              final reading = store.allReadingFor(docId);
                               final lastUpdate = reading != null
                                   ? _timeAgo(reading.timestamp)
                                   : 'No readings yet';
-                              final status = ownerId.isEmpty
+                              final status = ownerIds.isEmpty
                                   ? 'Unassigned'
                                   : 'Active';
 
                               return _buildTrackerCard(
-                                docId:      docId,
-                                title:      name,
-                                status:     status,
-                                location:   loc,
-                                ownerId:    ownerId,
+                                docId: docId,
+                                title: name,
+                                status: status,
+                                location: loc,
+                                ownerIds: ownerIds,
                                 lastUpdate: lastUpdate,
                                 onEdit: () => _showTrackerModal(
-                                  existingDocId:   docId,
-                                  currentName:     name,
+                                  existingDocId: docId,
+                                  currentName: name,
                                   currentLocation: loc,
-                                  currentOwnerId:  ownerId,
+                                  currentOwnerIds: ownerIds,
                                 ),
                                 onDelete: () => _deleteTracker(docId),
-                                onReset:  () => _resetReadings(docId, name),
+                                onReset: () => _resetReadings(docId, name),
                               );
                             },
                           );
@@ -493,9 +516,9 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
 
   String _timeAgo(DateTime dt) {
     final diff = DateTime.now().difference(dt);
-    if (diff.inSeconds < 60)  return '${diff.inSeconds}s ago';
-    if (diff.inMinutes < 60)  return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24)    return '${diff.inHours}h ago';
+    if (diff.inSeconds < 60) return '${diff.inSeconds}s ago';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
     return '${diff.inDays}d ago';
   }
 
@@ -531,36 +554,50 @@ class _AdminTrackersTabState extends State<AdminTrackersTab> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: const [
-                      Text('AETHER',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 1.1)),
-                      Text('Admin Portal',
-                          style: TextStyle(
-                              color: Color(0xFFC7D2FE),
-                              fontSize: 11)),
+                      Text(
+                        'AETHER',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 1.1,
+                        ),
+                      ),
+                      Text(
+                        'Admin Portal',
+                        style: TextStyle(
+                          color: Color(0xFFC7D2FE),
+                          fontSize: 11,
+                        ),
+                      ),
                     ],
                   ),
                 ],
               ),
-GestureDetector(
-  onTap: () => _scaffoldKey.currentState?.openEndDrawer(),
-  child: const Icon(Icons.notifications, color: Colors.white, size: 26),
-)
+              GestureDetector(
+                onTap: () => _scaffoldKey.currentState?.openEndDrawer(),
+                child: const Icon(
+                  Icons.notifications,
+                  color: Colors.white,
+                  size: 26,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 8),
-          const Text('Tracker Management',
-              style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold)),
+          const Text(
+            'Tracker Management',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
           const SizedBox(height: 2),
-          const Text('Add, edit, or remove trackers from the system',
-              style: TextStyle(
-                  color: Color(0xFFC7D2FE), fontSize: 12)),
+          const Text(
+            'Add, edit, or remove trackers from the system',
+            style: TextStyle(color: Color(0xFFC7D2FE), fontSize: 12),
+          ),
         ],
       ),
     );
@@ -582,11 +619,14 @@ GestureDetector(
           children: const [
             Icon(Icons.add, color: Color(0xFF3B62F6), size: 20),
             SizedBox(width: 8),
-            Text('Add New Tracker',
-                style: TextStyle(
-                    color: Color(0xFF3B62F6),
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14)),
+            Text(
+              'Add New Tracker',
+              style: TextStyle(
+                color: Color(0xFF3B62F6),
+                fontWeight: FontWeight.bold,
+                fontSize: 14,
+              ),
+            ),
           ],
         ),
       ),
@@ -598,7 +638,7 @@ GestureDetector(
     required String title,
     required String status,
     required String location,
-    required String ownerId,
+    required List<String> ownerIds,
     required String lastUpdate,
     required VoidCallback onEdit,
     required VoidCallback onDelete,
@@ -620,39 +660,50 @@ GestureDetector(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title,
-                        style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: adminPrimaryTextColor(context))),
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: adminPrimaryTextColor(context),
+                      ),
+                    ),
                     const SizedBox(height: 2),
-                    Text('ID: $docId',
-                        style: TextStyle(
-                            fontSize: 11,
-                            color: adminSecondaryTextColor(context))),
+                    Text(
+                      'ID: $docId',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: adminSecondaryTextColor(context),
+                      ),
+                    ),
                   ],
                 ),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(
-                    horizontal: 10, vertical: 4),
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: isActive
                       ? (adminIsDark(context)
-                          ? const Color(0xFF17392B)
-                          : const Color(0xFFDCFCE7))
+                            ? const Color(0xFF17392B)
+                            : const Color(0xFFDCFCE7))
                       : adminSubtleSurfaceColor(context),
                   borderRadius: BorderRadius.circular(20),
                 ),
-                child: Text(status,
-                    style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: isActive
-                            ? (adminIsDark(context)
-                                ? const Color(0xFF86EFAC)
-                                : const Color(0xFF15803D))
-                            : adminSecondaryTextColor(context))),
+                child: Text(
+                  status,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: isActive
+                        ? (adminIsDark(context)
+                              ? const Color(0xFF86EFAC)
+                              : const Color(0xFF15803D))
+                        : adminSecondaryTextColor(context),
+                  ),
+                ),
               ),
             ],
           ),
@@ -661,66 +712,78 @@ GestureDetector(
           const SizedBox(height: 10),
 
           // ── Info rows ──────────────────────────────────────────────
-          _infoRow(Icons.location_on_outlined,
-              location.isNotEmpty ? location : 'No location set'),
+          _infoRow(
+            Icons.location_on_outlined,
+            location.isNotEmpty ? location : 'No location set',
+          ),
           const SizedBox(height: 6),
-          _infoRow(Icons.person_outline,
-              ownerId.isNotEmpty ? ownerId : 'Unassigned'),
+          _infoRow(
+            Icons.person_outline,
+            ownerIds.isNotEmpty ? ownerIds.join(', ') : 'Unassigned',
+          ),
           const SizedBox(height: 6),
           _infoRow(Icons.access_time, 'Last reading: $lastUpdate'),
           const SizedBox(height: 14),
 
           // ── Action buttons ─────────────────────────────────────────
-          Row(children: [
-            Expanded(
-              child: _actionButton(
-                icon:  Icons.edit_outlined,
-                label: 'Edit',
-                onTap: onEdit,
+          Row(
+            children: [
+              Expanded(
+                child: _actionButton(
+                  icon: Icons.edit_outlined,
+                  label: 'Edit',
+                  onTap: onEdit,
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _actionButton(
-                icon:      Icons.refresh_outlined,
-                label:     'Reset',
-                onTap:     onReset,
-                textColor: const Color(0xFFD97706),
-                borderColor: const Color(0xFFFEF08A),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _actionButton(
+                  icon: Icons.refresh_outlined,
+                  label: 'Reset',
+                  onTap: onReset,
+                  textColor: const Color(0xFFD97706),
+                  borderColor: const Color(0xFFFEF08A),
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _actionButton(
-                icon:      Icons.delete_outline,
-                label:     'Delete',
-                onTap:     onDelete,
-                textColor: const Color(0xFFEF4444),
-                borderColor: const Color(0xFFFECACA),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _actionButton(
+                  icon: Icons.delete_outline,
+                  label: 'Delete',
+                  onTap: onDelete,
+                  textColor: const Color(0xFFEF4444),
+                  borderColor: const Color(0xFFFECACA),
+                ),
               ),
-            ),
-          ]),
+            ],
+          ),
         ],
       ),
     );
   }
 
   Widget _infoRow(IconData icon, String text) {
-    return Row(children: [
-      Icon(icon, size: 14, color: adminSecondaryTextColor(context)),
-      const SizedBox(width: 6),
-      Expanded(
-        child: Text(text,
+    return Row(
+      children: [
+        Icon(icon, size: 14, color: adminSecondaryTextColor(context)),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            text,
             style: TextStyle(
-                fontSize: 12, color: adminSecondaryTextColor(context)),
-            overflow: TextOverflow.ellipsis),
-      ),
-    ]);
+              fontSize: 12,
+              color: adminSecondaryTextColor(context),
+            ),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _actionButton({
-    required IconData  icon,
-    required String    label,
+    required IconData icon,
+    required String label,
     required VoidCallback onTap,
     Color? textColor,
     Color? borderColor,
@@ -743,11 +806,14 @@ GestureDetector(
             children: [
               Icon(icon, color: resolvedTextColor, size: 16),
               const SizedBox(width: 6),
-              Text(label,
-                  style: TextStyle(
-                      color: resolvedTextColor,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600)),
+              Text(
+                label,
+                style: TextStyle(
+                  color: resolvedTextColor,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ],
           ),
         ),
@@ -762,14 +828,14 @@ GestureDetector(
 // ═══════════════════════════════════════════════════════════════════════════════
 
 class _TrackerModal extends StatefulWidget {
-  final bool                         isEditing;
-  final String?                      existingDocId;
-  final TextEditingController        idController;
-  final TextEditingController        nameController;
-  final TextEditingController        locController;
-  final String                       initialOwnerId;
+  final bool isEditing;
+  final String? existingDocId;
+  final TextEditingController idController;
+  final TextEditingController nameController;
+  final TextEditingController locController;
+  final List<String> initialOwnerIds;
   final Future<List<Map<String, dynamic>>> Function() fetchUsers;
-  final Future<void> Function(String ownerId) onSave;
+  final Future<void> Function(List<String> ownerIds) onSave;
 
   const _TrackerModal({
     required this.isEditing,
@@ -777,7 +843,7 @@ class _TrackerModal extends StatefulWidget {
     required this.idController,
     required this.nameController,
     required this.locController,
-    required this.initialOwnerId,
+    required this.initialOwnerIds,
     required this.fetchUsers,
     required this.onSave,
   });
@@ -803,30 +869,30 @@ const List<String> _locationSuggestions = [
   'Common Area',
   'Utility Room',
   'Storage Room',
-  'Custom…',  // always last — triggers free-text input
+  'Custom…', // always last — triggers free-text input
 ];
 
 class _TrackerModalState extends State<_TrackerModal> {
-  List<Map<String, dynamic>> _users          = [];
-  bool                       _loading        = true;
-  String                     _ownerId        = '';
-  bool                       _saving         = false;
-  String?                    _error;
+  List<Map<String, dynamic>> _users = [];
+  bool _loading = true;
+  final Set<String> _ownerIds = {};
+  bool _saving = false;
+  String? _error;
 
   // ── ID generation state ───────────────────────────────────────────────────
-  bool _useAutoId = true;  // true = generate UUID, false = manual entry
+  bool _useAutoId = true; // true = generate UUID, false = manual entry
 
   // ── Location state ────────────────────────────────────────────────────────
   // _selectedLocation holds the dropdown value.
   // When 'Custom…' is selected, _showCustomLocation becomes true and
   // the user types into locController directly.
   String? _selectedLocation;
-  bool    _showCustomLocation = false;
+  bool _showCustomLocation = false;
 
   @override
   void initState() {
     super.initState();
-    _ownerId = widget.initialOwnerId;
+    _ownerIds.addAll(widget.initialOwnerIds);
 
     // Editing: pre-select the existing location in the dropdown if it matches
     // one of the suggestions, otherwise fall through to custom input.
@@ -834,10 +900,10 @@ class _TrackerModalState extends State<_TrackerModal> {
       final existing = widget.locController.text.trim();
       if (existing.isNotEmpty) {
         if (_locationSuggestions.contains(existing)) {
-          _selectedLocation   = existing;
+          _selectedLocation = existing;
           _showCustomLocation = false;
         } else {
-          _selectedLocation   = 'Custom…';
+          _selectedLocation = 'Custom…';
           _showCustomLocation = true;
           // locController already has the text — nothing else needed
         }
@@ -852,12 +918,17 @@ class _TrackerModalState extends State<_TrackerModal> {
       final users = await widget.fetchUsers();
       if (mounted) {
         setState(() {
-          _users   = users;
+          _users = users;
           _loading = false;
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Failed to load users: $e';
+        });
+      }
     }
   }
 
@@ -868,55 +939,53 @@ class _TrackerModalState extends State<_TrackerModal> {
   }
 
   Future<void> _handleSave() async {
-  final name = widget.nameController.text.trim();
+    final name = widget.nameController.text.trim();
 
-  // Validate device name
-  if (name.isEmpty) {
-    setState(() => _error = 'Tracker name is required.');
-    return;
-  }
-
-  // For new trackers: auto-generate ID or validate manual entry
-  if (!widget.isEditing) {
-    if (_useAutoId) {
-      // Fill the controller with a generated ID so the parent can read it
-      widget.idController.text = _generateId();
-    } else {
-      if (widget.idController.text.trim().isEmpty) {
-        setState(() => _error = 'Please enter a Tracker ID or use Auto-generate.');
-        return;
-      }
-      // Sanitise manual ID: replace spaces with underscores, lowercase
-      widget.idController.text = widget.idController.text
-          .trim()
-          .toLowerCase()
-          .replaceAll(' ', '_');
+    // Validate device name
+    if (name.isEmpty) {
+      setState(() => _error = 'Tracker name is required.');
+      return;
     }
-  }
 
-  // Validate location
-  final loc = widget.locController.text.trim();
-  if (loc.isEmpty && _selectedLocation == null) {
-    setState(() => _error = 'Please select or enter a location.');
-    return;
-  }
+    // For new trackers: auto-generate ID or validate manual entry
+    if (!widget.isEditing) {
+      if (_useAutoId) {
+        // Fill the controller with a generated ID so the parent can read it
+        widget.idController.text = _generateId();
+      } else {
+        if (widget.idController.text.trim().isEmpty) {
+          setState(
+            () => _error = 'Please enter a Tracker ID or use Auto-generate.',
+          );
+          return;
+        }
+        // Sanitise manual ID: replace spaces with underscores, lowercase
+        widget.idController.text = widget.idController.text
+            .trim()
+            .toLowerCase()
+            .replaceAll(' ', '_');
+      }
+    }
 
-  // Validate owner assignment
-  if (_ownerId.trim().isEmpty) {
-    setState(() => _error = 'An owner must be assigned to this tracker.');
-    return;
-  }
+    // Validate location
+    final loc = widget.locController.text.trim();
+    if (loc.isEmpty && _selectedLocation == null) {
+      setState(() => _error = 'Please select or enter a location.');
+      return;
+    }
 
-  setState(() { _saving = true; _error = null; });
-  await widget.onSave(_ownerId);
-  if (mounted) setState(() => _saving = false);
-}
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    await widget.onSave(_ownerIds.toList());
+    if (mounted) setState(() => _saving = false);
+  }
 
   @override
   Widget build(BuildContext context) {
     return Dialog(
-      shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       backgroundColor: adminCardColor(context),
       insetPadding: const EdgeInsets.symmetric(horizontal: 24),
       child: SingleChildScrollView(
@@ -929,9 +998,10 @@ class _TrackerModalState extends State<_TrackerModal> {
               Text(
                 widget.isEditing ? 'Edit Tracker' : 'Add New Tracker',
                 style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: adminPrimaryTextColor(context)),
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: adminPrimaryTextColor(context),
+                ),
               ),
               const SizedBox(height: 20),
 
@@ -940,147 +1010,172 @@ class _TrackerModalState extends State<_TrackerModal> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Tracker ID',
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF334155))),
+                    const Text(
+                      'Tracker ID',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF334155),
+                      ),
+                    ),
                     const SizedBox(height: 8),
                     // Auto / Manual toggle
-                    Row(children: [
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => setState(() => _useAutoId = true),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                vertical: 10),
-                            decoration: BoxDecoration(
-                              color: _useAutoId
-                                  ? const Color(0xFF3B62F6)
-                                  : adminCardColor(context),
-                              borderRadius: const BorderRadius.only(
-                                topLeft: Radius.circular(10),
-                                bottomLeft: Radius.circular(10),
-                              ),
-                              border: Border.all(
+                    Row(
+                      children: [
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () => setState(() => _useAutoId = true),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              decoration: BoxDecoration(
                                 color: _useAutoId
                                     ? const Color(0xFF3B62F6)
-                                    : const Color(0xFFCBD5E1),
+                                    : adminCardColor(context),
+                                borderRadius: const BorderRadius.only(
+                                  topLeft: Radius.circular(10),
+                                  bottomLeft: Radius.circular(10),
+                                ),
+                                border: Border.all(
+                                  color: _useAutoId
+                                      ? const Color(0xFF3B62F6)
+                                      : const Color(0xFFCBD5E1),
+                                ),
                               ),
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.auto_awesome,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.auto_awesome,
                                     size: 14,
                                     color: _useAutoId
                                         ? Colors.white
-                                        : const Color(0xFF64748B)),
-                                const SizedBox(width: 6),
-                                Text('Auto-generate',
+                                        : const Color(0xFF64748B),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'Auto-generate',
                                     style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: _useAutoId
-                                            ? Colors.white
-                                            : const Color(0xFF64748B))),
-                              ],
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: _useAutoId
+                                          ? Colors.white
+                                          : const Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => setState(() => _useAutoId = false),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                vertical: 10),
-                            decoration: BoxDecoration(
-                              color: !_useAutoId
-                                  ? const Color(0xFF3B62F6)
-                                  : Colors.white,
-                              borderRadius: const BorderRadius.only(
-                                topRight: Radius.circular(10),
-                                bottomRight: Radius.circular(10),
-                              ),
-                              border: Border.all(
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () => setState(() => _useAutoId = false),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              decoration: BoxDecoration(
                                 color: !_useAutoId
                                     ? const Color(0xFF3B62F6)
-                                    : const Color(0xFFCBD5E1),
+                                    : Colors.white,
+                                borderRadius: const BorderRadius.only(
+                                  topRight: Radius.circular(10),
+                                  bottomRight: Radius.circular(10),
+                                ),
+                                border: Border.all(
+                                  color: !_useAutoId
+                                      ? const Color(0xFF3B62F6)
+                                      : const Color(0xFFCBD5E1),
+                                ),
                               ),
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.edit_outlined,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.edit_outlined,
                                     size: 14,
                                     color: !_useAutoId
                                         ? Colors.white
-                                        : const Color(0xFF64748B)),
-                                const SizedBox(width: 6),
-                                Text('Manual entry',
+                                        : const Color(0xFF64748B),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'Manual entry',
                                     style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: !_useAutoId
-                                            ? Colors.white
-                                            : const Color(0xFF64748B))),
-                              ],
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: !_useAutoId
+                                          ? Colors.white
+                                          : const Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ]),
+                      ],
+                    ),
                     const SizedBox(height: 8),
                     if (_useAutoId)
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
                         decoration: BoxDecoration(
                           color: const Color(0xFFF0FDF4),
                           borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                              color: const Color(0xFFBBF7D0)),
+                          border: Border.all(color: const Color(0xFFBBF7D0)),
                         ),
-                        child: Row(children: const [
-                          Icon(Icons.auto_awesome,
-                              size: 14, color: Color(0xFF16A34A)),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'A unique ID will be generated automatically when you save.',
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  color: Color(0xFF15803D)),
+                        child: Row(
+                          children: const [
+                            Icon(
+                              Icons.auto_awesome,
+                              size: 14,
+                              color: Color(0xFF16A34A),
                             ),
-                          ),
-                        ]),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'A unique ID will be generated automatically when you save.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF15803D),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       )
                     else
                       TextField(
                         controller: widget.idController,
                         decoration: InputDecoration(
                           contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 12),
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
                           hintText: 'e.g. tracker_003',
-                          hintStyle: const TextStyle(
-                              color: Color(0xFF94A3B8)),
+                          hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
                           helperText:
                               'Letters, numbers and underscores only. '
                               'Spaces will be converted to underscores.',
                           helperMaxLines: 2,
                           helperStyle: const TextStyle(
-                              fontSize: 10, color: Color(0xFF94A3B8)),
+                            fontSize: 10,
+                            color: Color(0xFF94A3B8),
+                          ),
                           enabledBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(10),
                             borderSide: const BorderSide(
-                                color: Color(0xFFCBD5E1)),
+                              color: Color(0xFFCBD5E1),
+                            ),
                           ),
                           focusedBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(10),
                             borderSide: const BorderSide(
-                                color: Color(0xFF3B62F6)),
+                              color: Color(0xFF3B62F6),
+                            ),
                           ),
                         ),
                       ),
@@ -1094,9 +1189,9 @@ class _TrackerModalState extends State<_TrackerModal> {
 
               // ── Device name ─────────────────────────────────────────
               _inputField(
-                label:      'Device Name',
+                label: 'Device Name',
                 controller: widget.nameController,
-                hint:       'e.g. Nursing Station A',
+                hint: 'e.g. Nursing Station A',
               ),
               const SizedBox(height: 14),
 
@@ -1104,16 +1199,21 @@ class _TrackerModalState extends State<_TrackerModal> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Location',
-                      style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF334155))),
+                  const Text(
+                    'Location',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF334155),
+                    ),
+                  ),
                   const SizedBox(height: 6),
                   // Dropdown of predefined suggestions
                   Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 4),
+                      horizontal: 14,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       border: Border.all(color: const Color(0xFFCBD5E1)),
                       borderRadius: BorderRadius.circular(10),
@@ -1122,38 +1222,45 @@ class _TrackerModalState extends State<_TrackerModal> {
                       value: _selectedLocation,
                       isExpanded: true,
                       underline: const SizedBox.shrink(),
-                      hint: const Text('Select a location',
-                          style: TextStyle(color: Color(0xFF94A3B8))),
+                      hint: const Text(
+                        'Select a location',
+                        style: TextStyle(color: Color(0xFF94A3B8)),
+                      ),
                       items: _locationSuggestions.map((loc) {
                         final isCustom = loc == 'Custom…';
                         return DropdownMenuItem<String>(
                           value: loc,
-                          child: Row(children: [
-                            Icon(
-                              isCustom
-                                  ? Icons.edit_outlined
-                                  : Icons.location_on_outlined,
-                              size: 14,
-                              color: isCustom
-                                  ? const Color(0xFF3B62F6)
-                                  : const Color(0xFF64748B),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(loc,
+                          child: Row(
+                            children: [
+                              Icon(
+                                isCustom
+                                    ? Icons.edit_outlined
+                                    : Icons.location_on_outlined,
+                                size: 14,
+                                color: isCustom
+                                    ? const Color(0xFF3B62F6)
+                                    : const Color(0xFF64748B),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                loc,
                                 style: TextStyle(
-                                    fontSize: 13,
-                                    color: isCustom
-                                        ? const Color(0xFF3B62F6)
-                                        : const Color(0xFF0F172A),
-                                    fontWeight: isCustom
-                                        ? FontWeight.w600
-                                        : FontWeight.normal)),
-                          ]),
+                                  fontSize: 13,
+                                  color: isCustom
+                                      ? const Color(0xFF3B62F6)
+                                      : const Color(0xFF0F172A),
+                                  fontWeight: isCustom
+                                      ? FontWeight.w600
+                                      : FontWeight.normal,
+                                ),
+                              ),
+                            ],
+                          ),
                         );
                       }).toList(),
                       onChanged: (v) {
                         setState(() {
-                          _selectedLocation   = v;
+                          _selectedLocation = v;
                           _showCustomLocation = v == 'Custom…';
                           // If a predefined location is selected,
                           // set it directly into the controller
@@ -1174,23 +1281,27 @@ class _TrackerModalState extends State<_TrackerModal> {
                       autofocus: true,
                       decoration: InputDecoration(
                         contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
                         hintText: 'Type a custom location…',
-                        hintStyle: const TextStyle(
-                            color: Color(0xFF94A3B8)),
+                        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
                         prefixIcon: const Icon(
-                            Icons.location_on_outlined,
-                            size: 18,
-                            color: Color(0xFF64748B)),
+                          Icons.location_on_outlined,
+                          size: 18,
+                          color: Color(0xFF64748B),
+                        ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(10),
                           borderSide: const BorderSide(
-                              color: Color(0xFFCBD5E1)),
+                            color: Color(0xFFCBD5E1),
+                          ),
                         ),
                         focusedBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(10),
                           borderSide: const BorderSide(
-                              color: Color(0xFF3B62F6)),
+                            color: Color(0xFF3B62F6),
+                          ),
                         ),
                       ),
                     ),
@@ -1199,83 +1310,81 @@ class _TrackerModalState extends State<_TrackerModal> {
               ),
               const SizedBox(height: 14),
 
-              // ── Owner ID dropdown ────────────────────────────────────
+              // ── User assignments ─────────────────────────────────────
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Assign Owner',
-                      style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF334155))),
+                  const Text(
+                    'Assign Users',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF334155),
+                    ),
+                  ),
                   const SizedBox(height: 6),
                   if (_loading)
                     const Center(
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(vertical: 12),
-                          child: CircularProgressIndicator(),
-                        ))
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: CircularProgressIndicator(),
+                      ),
+                    )
+                  else if (_users.isEmpty && _error == null)
+                    const Text(
+                      'No user accounts available.',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                    )
                   else
                     Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 4),
+                      constraints: const BoxConstraints(maxHeight: 220),
                       decoration: BoxDecoration(
-                        border: Border.all(
-                            color: const Color(0xFFCBD5E1)),
+                        border: Border.all(color: const Color(0xFFCBD5E1)),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: DropdownButton<String>(
-                        value: _ownerId.isEmpty ? null : _ownerId,
-                        isExpanded: true,
-                        underline: const SizedBox.shrink(),
-                        hint: const Text('Unassigned',
-                            style: TextStyle(
-                                color: Color(0xFF94A3B8))),
-                        items: [
-                          // "Unassigned" option
-                          const DropdownMenuItem(
-                            value: '',
-                            child: Text('Unassigned',
-                                style: TextStyle(
-                                    color: Color(0xFF64748B))),
-                          ),
-                          // One item per user
-                          ..._users.map((u) => DropdownMenuItem<String>(
-                            value: u['uid'] as String,
-                            child: Column(
-                              crossAxisAlignment:
-                                  CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  u['displayName'] as String,
-                                  style: const TextStyle(
-                                      fontSize: 13,
-                                      color: Color(0xFF0F172A),
-                                      fontWeight: FontWeight.w500),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                Text(
-                                  '${u['role']} · ${u['uid']}',
-                                  style: const TextStyle(
-                                      fontSize: 10,
-                                      color: Color(0xFF94A3B8)),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: _users.map((user) {
+                          final uid = user['uid'] as String;
+                          return CheckboxListTile(
+                            dense: true,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 8,
                             ),
-                          )),
-                        ],
-                        onChanged: (v) =>
-                            setState(() => _ownerId = v ?? ''),
+                            value: _ownerIds.contains(uid),
+                            title: Text(
+                              user['displayName'] as String,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                            subtitle: Text(
+                              '${user['role']} · ${user['email']}',
+                              style: const TextStyle(
+                                fontSize: 10,
+                                color: Color(0xFF94A3B8),
+                              ),
+                            ),
+                            onChanged: _saving
+                                ? null
+                                : (selected) => setState(() {
+                                    if (selected == true) {
+                                      _ownerIds.add(uid);
+                                    } else {
+                                      _ownerIds.remove(uid);
+                                    }
+                                  }),
+                          );
+                        }).toList(),
                       ),
                     ),
                   const SizedBox(height: 4),
                   const Text(
-                    'Select a user account to assign this tracker to. '
-                    'Leave as Unassigned to make it available to link.',
-                    style: TextStyle(
-                        fontSize: 11, color: Color(0xFF94A3B8)),
+                    'Select any number of users. Leave all unchecked to make '
+                    'the tracker available for a user to link.',
+                    style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
                   ),
                 ],
               ),
@@ -1289,76 +1398,92 @@ class _TrackerModalState extends State<_TrackerModal> {
                     color: const Color(0xFFFEF2F2),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Row(children: [
-                    const Icon(Icons.error_outline,
-                        color: Color(0xFFEF4444), size: 16),
-                    const SizedBox(width: 6),
-                    Text(_error!,
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.error_outline,
+                        color: Color(0xFFEF4444),
+                        size: 16,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        _error!,
                         style: const TextStyle(
-                            color: Color(0xFFEF4444),
-                            fontSize: 12)),
-                  ]),
+                          color: Color(0xFFEF4444),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
 
               const SizedBox(height: 24),
 
               // ── Action buttons ───────────────────────────────────────
-              Row(children: [
-                Expanded(
-                  child: SizedBox(
-                    height: 48,
-                    child: OutlinedButton(
-                      onPressed: _saving
-                          ? null
-                          : () => Navigator.pop(context),
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(
-                            color: Color(0xFFCBD5E1)),
-                        shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(12)),
-                      ),
-                      child: const Text('Cancel',
+              Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 48,
+                      child: OutlinedButton(
+                        onPressed: _saving
+                            ? null
+                            : () => Navigator.pop(context),
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Color(0xFFCBD5E1)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: const Text(
+                          'Cancel',
                           style: TextStyle(
-                              color: Colors.black,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 15)),
+                            color: Colors.black,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: SizedBox(
-                    height: 48,
-                    child: ElevatedButton(
-                      onPressed: _saving ? null : _handleSave,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF3B62F6),
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(12)),
-                      ),
-                      child: _saving
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: SizedBox(
+                      height: 48,
+                      child: ElevatedButton(
+                        onPressed: _saving ? null : _handleSave,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF3B62F6),
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: _saving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
                                   color: Colors.white,
-                                  strokeWidth: 2))
-                          : Text(
-                              widget.isEditing
-                                  ? 'Save Changes'
-                                  : 'Add Tracker',
-                              style: const TextStyle(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : Text(
+                                widget.isEditing
+                                    ? 'Save Changes'
+                                    : 'Add Tracker',
+                                style: const TextStyle(
                                   color: Colors.white,
                                   fontWeight: FontWeight.bold,
-                                  fontSize: 15)),
+                                  fontSize: 15,
+                                ),
+                              ),
+                      ),
                     ),
                   ),
-                ),
-              ]),
+                ],
+              ),
             ],
           ),
         ),
@@ -1375,32 +1500,36 @@ class _TrackerModalState extends State<_TrackerModal> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label,
-            style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF334155))),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF334155),
+          ),
+        ),
         const SizedBox(height: 6),
         TextField(
           controller: controller,
           decoration: InputDecoration(
             contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14, vertical: 12),
+              horizontal: 14,
+              vertical: 12,
+            ),
             hintText: hint,
-            hintStyle:
-                const TextStyle(color: Color(0xFF94A3B8)),
+            hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
             helperText: helper,
-            helperStyle:
-                const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+            helperStyle: const TextStyle(
+              fontSize: 11,
+              color: Color(0xFF94A3B8),
+            ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(10),
-              borderSide:
-                  const BorderSide(color: Color(0xFFCBD5E1)),
+              borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(10),
-              borderSide:
-                  const BorderSide(color: Color(0xFF3B62F6)),
+              borderSide: const BorderSide(color: Color(0xFF3B62F6)),
             ),
           ),
         ),
@@ -1412,24 +1541,27 @@ class _TrackerModalState extends State<_TrackerModal> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label,
-            style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF334155))),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF334155),
+          ),
+        ),
         const SizedBox(height: 6),
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(
-              horizontal: 14, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
             color: const Color(0xFFF8FAFC),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: const Color(0xFFE2E8F0)),
           ),
-          child: Text(value,
-              style: const TextStyle(
-                  fontSize: 14, color: Color(0xFF64748B))),
+          child: Text(
+            value,
+            style: const TextStyle(fontSize: 14, color: Color(0xFF64748B)),
+          ),
         ),
       ],
     );

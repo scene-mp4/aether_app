@@ -10,36 +10,38 @@ import '../models/tracker_info.dart';
 const int _pageSize = 288;
 
 class AppDataStore extends ChangeNotifier {
-  final _db   = FirebaseFirestore.instance;
+  final _db = FirebaseFirestore.instance;
   final _auth = FirebaseAuth.instance;
 
   // ── Guards ─────────────────────────────────────────────────────────────────
   // _clearing prevents initialize() from running while clear() is still
   // awaiting stream cancellations.  Without this guard the two operations
   // can interleave and leave the store in a corrupt state.
-  bool _clearing     = false;
+  bool _clearing = false;
   bool _initializing = false;
 
   // ── User state ─────────────────────────────────────────────────────────────
-  List<TrackerInfo>            _trackers          = [];
-  List<TrackerInfo>            _availableTrackers  = [];
-  Map<String, TrackerReading>  _latestReadings     = {};
-  final Map<String, TrackerHistory> _historyCache  = {};
-  final Map<String, bool>      _historyLoading     = {};
-  bool    _loading = false;
+  List<TrackerInfo> _trackers = [];
+  List<TrackerInfo> _availableTrackers = [];
+  final Map<String, TrackerInfo> _legacyOwnedTrackers = {};
+  final Map<String, TrackerInfo> _sharedTrackers = {};
+  Map<String, TrackerReading> _latestReadings = {};
+  final Map<String, TrackerHistory> _historyCache = {};
+  final Map<String, bool> _historyLoading = {};
+  bool _loading = false;
   String? _error;
 
   // Set when a Firestore stream fails or the first load times out.
   // Kept separate from _error so link / unlink / history failures do not
   // trigger the "could not load tracker data" banner.
   String? _loadError;
-  Timer?  _loadTimeout;
+  Timer? _loadTimeout;
   static const Duration _loadTimeoutDuration = Duration(seconds: 12);
 
   // ── Admin state ────────────────────────────────────────────────────────────
-  bool                         _isAdmin            = false;
-  List<TrackerInfo>            _allTrackers        = [];
-  Map<String, TrackerReading>  _allLatestReadings  = {};
+  bool _isAdmin = false;
+  List<TrackerInfo> _allTrackers = [];
+  Map<String, TrackerReading> _allLatestReadings = {};
 
   // ── Advice state ───────────────────────────────────────────────────────────
   // Shared across all users — admins manage, users read.
@@ -48,31 +50,37 @@ class AppDataStore extends ChangeNotifier {
       List.unmodifiable(_adviceEntries);
 
   // ── Internal subscriptions ─────────────────────────────────────────────────
-  StreamSubscription?                    _trackerListSub;
-  StreamSubscription?                    _availableSub;
-  StreamSubscription?                    _allDevicesSub;
-  StreamSubscription?                    _adviceSub;
-  final Map<String, StreamSubscription>  _latestSubs     = {};
-  final Map<String, StreamSubscription>  _newReadingSubs = {};
-  final Map<String, StreamSubscription>  _allLatestSubs  = {};
+  StreamSubscription? _trackerListSub;
+  StreamSubscription? _sharedTrackerListSub;
+  StreamSubscription? _availableSub;
+  StreamSubscription? _allDevicesSub;
+  StreamSubscription? _adviceSub;
+  final Map<String, StreamSubscription> _latestSubs = {};
+  final Map<String, StreamSubscription> _newReadingSubs = {};
+  final Map<String, StreamSubscription> _allLatestSubs = {};
 
   // ── Public getters ─────────────────────────────────────────────────────────
-  List<TrackerInfo> get trackers          => List.unmodifiable(_trackers);
-  List<TrackerInfo> get availableTrackers => List.unmodifiable(_availableTrackers);
-  List<TrackerInfo> get allTrackers       => List.unmodifiable(_allTrackers);
-  bool              get isAdmin           => _isAdmin;
+  List<TrackerInfo> get trackers => List.unmodifiable(_trackers);
+  List<TrackerInfo> get availableTrackers =>
+      List.unmodifiable(_availableTrackers);
+  List<TrackerInfo> get allTrackers => List.unmodifiable(_allTrackers);
+  bool get isAdmin => _isAdmin;
 
-  Map<String, TrackerReading> get latestReadings    => Map.unmodifiable(_latestReadings);
-  Map<String, TrackerReading> get allLatestReadings => Map.unmodifiable(_allLatestReadings);
-  Map<String, TrackerHistory> get historyCache      => Map.unmodifiable(_historyCache);
+  Map<String, TrackerReading> get latestReadings =>
+      Map.unmodifiable(_latestReadings);
+  Map<String, TrackerReading> get allLatestReadings =>
+      Map.unmodifiable(_allLatestReadings);
+  Map<String, TrackerHistory> get historyCache =>
+      Map.unmodifiable(_historyCache);
 
-  bool    get loading => _loading;
-  String? get error   => _error;
+  bool get loading => _loading;
+  String? get error => _error;
   String? get loadError => _loadError;
 
-  TrackerReading? readingFor(String deviceId)    => _latestReadings[deviceId];
-  TrackerReading? allReadingFor(String deviceId) => _allLatestReadings[deviceId];
-  TrackerHistory? historyFor(String deviceId)    => _historyCache[deviceId];
+  TrackerReading? readingFor(String deviceId) => _latestReadings[deviceId];
+  TrackerReading? allReadingFor(String deviceId) =>
+      _allLatestReadings[deviceId];
+  TrackerHistory? historyFor(String deviceId) => _historyCache[deviceId];
 
   TrackerInfo? infoFor(String deviceId) =>
       _trackers.where((t) => t.id == deviceId).firstOrNull;
@@ -81,7 +89,9 @@ class AppDataStore extends ChangeNotifier {
 
   int get worstIAQI => _latestReadings.values.isEmpty
       ? 0
-      : _latestReadings.values.map((r) => r.iaqi).reduce((a, b) => a > b ? a : b);
+      : _latestReadings.values
+            .map((r) => r.iaqi)
+            .reduce((a, b) => a > b ? a : b);
 
   bool historyLoadingFor(String deviceId) => _historyLoading[deviceId] ?? false;
 
@@ -101,20 +111,22 @@ class AppDataStore extends ChangeNotifier {
     // Cancel top-level subscriptions and await them
     await Future.wait([
       if (_trackerListSub != null) _trackerListSub!.cancel(),
-      if (_availableSub   != null) _availableSub!.cancel(),
-      if (_allDevicesSub  != null) _allDevicesSub!.cancel(),
-      if (_adviceSub      != null) _adviceSub!.cancel(),
+      if (_sharedTrackerListSub != null) _sharedTrackerListSub!.cancel(),
+      if (_availableSub != null) _availableSub!.cancel(),
+      if (_allDevicesSub != null) _allDevicesSub!.cancel(),
+      if (_adviceSub != null) _adviceSub!.cancel(),
     ]);
     _trackerListSub = null;
-    _availableSub   = null;
-    _allDevicesSub  = null;
-    _adviceSub      = null;
+    _sharedTrackerListSub = null;
+    _availableSub = null;
+    _allDevicesSub = null;
+    _adviceSub = null;
 
     // Cancel all per-tracker subscriptions and await them all
     await Future.wait([
-      ..._latestSubs.values.map((s)     => s.cancel()),
-      ..._newReadingSubs.values.map((s)  => s.cancel()),
-      ..._allLatestSubs.values.map((s)   => s.cancel()),
+      ..._latestSubs.values.map((s) => s.cancel()),
+      ..._newReadingSubs.values.map((s) => s.cancel()),
+      ..._allLatestSubs.values.map((s) => s.cancel()),
     ]);
     _latestSubs.clear();
     _newReadingSubs.clear();
@@ -122,6 +134,8 @@ class AppDataStore extends ChangeNotifier {
 
     // Reset all state
     _trackers.clear();
+    _legacyOwnedTrackers.clear();
+    _sharedTrackers.clear();
     _availableTrackers.clear();
     _allTrackers.clear();
     _latestReadings.clear();
@@ -130,14 +144,14 @@ class AppDataStore extends ChangeNotifier {
     _historyLoading.clear();
     _adviceEntries.clear();
 
-    _loading      = false;
+    _loading = false;
     _initializing = false;
-    _isAdmin      = false;
-    _error        = null;
-    _loadError    = null;
+    _isAdmin = false;
+    _error = null;
+    _loadError = null;
     _loadTimeout?.cancel();
-    _loadTimeout  = null;
-    _clearing     = false;
+    _loadTimeout = null;
+    _clearing = false;
 
     notifyListeners();
   }
@@ -160,7 +174,7 @@ class AppDataStore extends ChangeNotifier {
       return;
     }
 
-    _loading   = true;
+    _loading = true;
     _loadError = null;
     notifyListeners();
 
@@ -170,52 +184,47 @@ class AppDataStore extends ChangeNotifier {
     _loadTimeout?.cancel();
     _loadTimeout = Timer(_loadTimeoutDuration, () {
       if (_loading) {
-        _loadError = 'Loading is taking longer than expected. '
+        _loadError =
+            'Loading is taking longer than expected. '
             'Check your internet connection and try again.';
         _loading = false;
         notifyListeners();
       }
     });
 
-    // Listen to trackers owned by this user
+    // Keep the legacy owner query for existing documents while also querying
+    // the canonical owner_ids array for newly shared trackers.
     _trackerListSub = _db
         .collection('devices')
         .where('owner_id', isEqualTo: uid)
         .snapshots()
-        .listen(
-      (snap) {
-        _trackers = snap.docs
-            .map((d) => TrackerInfo.fromFirestore(
-                d.id, d.data() as Map<String, dynamic>))
-            .toList();
+        .listen((snap) {
+          _legacyOwnedTrackers
+            ..clear()
+            ..addEntries(
+              snap.docs.map(
+                (d) =>
+                    MapEntry(d.id, TrackerInfo.fromFirestore(d.id, d.data())),
+              ),
+            );
+          _syncUserTrackers(uid);
+        }, onError: (e) => _reportLoadError('tracker list', e));
 
-        final currentIds = _trackers.map((t) => t.id).toSet();
-
-        for (final tracker in _trackers) {
-          if (!_latestSubs.containsKey(tracker.id)) {
-            _openLatestStream(tracker.id);
-            _openNewReadingStream(tracker.id);
-          }
-        }
-
-        _latestSubs.keys
-            .where((id) => !currentIds.contains(id))
-            .toList()
-            .forEach(_closeTrackerStreams);
-
-        _loadTimeout?.cancel();
-        _loadTimeout  = null;
-        _loadError    = null;
-        _loading      = false;
-        _initializing = false;
-        notifyListeners();
-
-        if (kDebugMode) {
-          print('[AppDataStore] initialize: ${_trackers.length} trackers for $uid');
-        }
-      },
-      onError: (e) => _reportLoadError('tracker list', e),
-    );
+    _sharedTrackerListSub = _db
+        .collection('devices')
+        .where('owner_ids', arrayContains: uid)
+        .snapshots()
+        .listen((snap) {
+          _sharedTrackers
+            ..clear()
+            ..addEntries(
+              snap.docs.map(
+                (d) =>
+                    MapEntry(d.id, TrackerInfo.fromFirestore(d.id, d.data())),
+              ),
+            );
+          _syncUserTrackers(uid);
+        }, onError: (e) => _reportLoadError('shared tracker list', e));
 
     // Listen to unowned (available) trackers
     _availableSub = _db
@@ -223,15 +232,51 @@ class AppDataStore extends ChangeNotifier {
         .where('owner_id', isEqualTo: '')
         .snapshots()
         .listen((snap) {
-      _availableTrackers = snap.docs
-          .map((d) => TrackerInfo.fromFirestore(
-              d.id, d.data() as Map<String, dynamic>))
-          .toList();
-      notifyListeners();
-    }, onError: (e) => _reportLoadError('available trackers', e));
+          _availableTrackers = snap.docs
+              .map(
+                (d) => TrackerInfo.fromFirestore(
+                  d.id,
+                  d.data() as Map<String, dynamic>,
+                ),
+              )
+              .toList();
+          notifyListeners();
+        }, onError: (e) => _reportLoadError('available trackers', e));
 
     // Listen to active advice entries — shared across all users
     _openAdviceStream();
+  }
+
+  void _syncUserTrackers(String uid) {
+    final merged = <String, TrackerInfo>{
+      ..._legacyOwnedTrackers,
+      ..._sharedTrackers,
+    };
+    _trackers = merged.values.toList();
+
+    final currentIds = merged.keys.toSet();
+    for (final tracker in _trackers) {
+      if (!_latestSubs.containsKey(tracker.id)) {
+        _openLatestStream(tracker.id);
+        _openNewReadingStream(tracker.id);
+      }
+    }
+
+    _latestSubs.keys
+        .where((id) => !currentIds.contains(id))
+        .toList()
+        .forEach(_closeTrackerStreams);
+
+    _loadTimeout?.cancel();
+    _loadTimeout = null;
+    _loadError = null;
+    _loading = false;
+    _initializing = false;
+    notifyListeners();
+
+    if (kDebugMode) {
+      print('[AppDataStore] initialize: ${_trackers.length} trackers for $uid');
+    }
   }
 
   // ── Advice stream ──────────────────────────────────────────────────────────
@@ -242,27 +287,32 @@ class AppDataStore extends ChangeNotifier {
         .collection('advice')
         .where('active', isEqualTo: true)
         .snapshots()
-        .listen((snap) {
-      _adviceEntries = snap.docs.map((d) {
-        final data = d.data() as Map<String, dynamic>;
-        return {'id': d.id, ...data};
-      }).toList();
+        .listen(
+          (snap) {
+            _adviceEntries = snap.docs.map((d) {
+              final data = d.data() as Map<String, dynamic>;
+              return {'id': d.id, ...data};
+            }).toList();
 
-      // Sort: critical first, then warning, then info
-      const order = {'critical': 0, 'warning': 1, 'info': 2};
-      _adviceEntries.sort((a, b) {
-        final aOrder = order[a['severity'] ?? 'info'] ?? 2;
-        final bOrder = order[b['severity'] ?? 'info'] ?? 2;
-        return aOrder.compareTo(bOrder);
-      });
+            // Sort: critical first, then warning, then info
+            const order = {'critical': 0, 'warning': 1, 'info': 2};
+            _adviceEntries.sort((a, b) {
+              final aOrder = order[a['severity'] ?? 'info'] ?? 2;
+              final bOrder = order[b['severity'] ?? 'info'] ?? 2;
+              return aOrder.compareTo(bOrder);
+            });
 
-      notifyListeners();
-      if (kDebugMode) {
-        print('[AppDataStore] advice: ${_adviceEntries.length} active entries loaded');
-      }
-    }, onError: (e) {
-      if (kDebugMode) print('[AppDataStore] advice stream error: $e');
-    });
+            notifyListeners();
+            if (kDebugMode) {
+              print(
+                '[AppDataStore] advice: ${_adviceEntries.length} active entries loaded',
+              );
+            }
+          },
+          onError: (e) {
+            if (kDebugMode) print('[AppDataStore] advice stream error: $e');
+          },
+        );
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -273,13 +323,14 @@ class AppDataStore extends ChangeNotifier {
   // ═══════════════════════════════════════════════════════════════════════════
   Future<void> initializeAdmin() async {
     _isAdmin = true;
-    _allDevicesSub = _db
-        .collection('devices')
-        .snapshots()
-        .listen((snap) {
+    _allDevicesSub = _db.collection('devices').snapshots().listen((snap) {
       _allTrackers = snap.docs
-          .map((d) => TrackerInfo.fromFirestore(
-              d.id, d.data() as Map<String, dynamic>))
+          .map(
+            (d) => TrackerInfo.fromFirestore(
+              d.id,
+              d.data() as Map<String, dynamic>,
+            ),
+          )
           .toList();
 
       final currentIds = _allTrackers.map((t) => t.id).toSet();
@@ -327,10 +378,10 @@ class AppDataStore extends ChangeNotifier {
 
   void _reportLoadError(String source, Object e) {
     _loadTimeout?.cancel();
-    _loadTimeout  = null;
-    _error        = e.toString();
-    _loadError    = _describeError(e);
-    _loading      = false;
+    _loadTimeout = null;
+    _error = e.toString();
+    _loadError = _describeError(e);
+    _loading = false;
     _initializing = false;
     notifyListeners();
     if (kDebugMode) print('[AppDataStore] $source error: $e');
@@ -347,18 +398,19 @@ class AppDataStore extends ChangeNotifier {
   // ── Per-tracker stream helpers ─────────────────────────────────────────────
 
   void _openLatestStream(String deviceId) {
-    final sub = _db
-        .collection('devices')
-        .doc(deviceId)
-        .snapshots()
-        .listen((snap) {
+    final sub = _db.collection('devices').doc(deviceId).snapshots().listen((
+      snap,
+    ) {
       if (!snap.exists) return;
-      final data   = snap.data() as Map<String, dynamic>;
+      final data = snap.data() as Map<String, dynamic>;
       final latest = data['latest'] as Map<String, dynamic>?;
       if (latest == null) return;
       final readingId = latest['raw_reading_id'] as String? ?? '';
-      _latestReadings[deviceId] =
-          TrackerReading.fromLatest(deviceId, readingId, latest);
+      _latestReadings[deviceId] = TrackerReading.fromLatest(
+        deviceId,
+        readingId,
+        latest,
+      );
       notifyListeners();
     }, onError: (e) => _reportLoadError('latest reading ($deviceId)', e));
     _latestSubs[deviceId] = sub;
@@ -373,46 +425,52 @@ class AppDataStore extends ChangeNotifier {
         .where('timestamp', isGreaterThan: listenFrom)
         .orderBy('timestamp')
         .snapshots()
-        .listen((snap) {
-      if (snap.docs.isEmpty) return;
-      if (!_historyCache.containsKey(deviceId)) return;
+        .listen(
+          (snap) {
+            if (snap.docs.isEmpty) return;
+            if (!_historyCache.containsKey(deviceId)) return;
 
-      final existing    = _historyCache[deviceId]!;
-      final existingIds = existing.readings.map((r) => r.readingId).toSet();
+            final existing = _historyCache[deviceId]!;
+            final existingIds = existing.readings
+                .map((r) => r.readingId)
+                .toSet();
 
-      final newReadings = snap.docs
-          .map((d) => TrackerReading.fromDocument(d))
-          .where((r) => !existingIds.contains(r.readingId))
-          .toList();
+            final newReadings = snap.docs
+                .map((d) => TrackerReading.fromDocument(d))
+                .where((r) => !existingIds.contains(r.readingId))
+                .toList();
 
-      if (newReadings.isEmpty) return;
+            if (newReadings.isEmpty) return;
 
-      final updated = [...existing.readings, ...newReadings]
-        ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+            final updated = [...existing.readings, ...newReadings]
+              ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
 
-      _historyCache[deviceId] = existing.copyWith(readings: updated);
-      notifyListeners();
-    }, onError: (e) {
-      if (kDebugMode) {
-        print('[AppDataStore] new-readings stream error ($deviceId): $e');
-      }
-    });
+            _historyCache[deviceId] = existing.copyWith(readings: updated);
+            notifyListeners();
+          },
+          onError: (e) {
+            if (kDebugMode) {
+              print('[AppDataStore] new-readings stream error ($deviceId): $e');
+            }
+          },
+        );
     _newReadingSubs[deviceId] = sub;
   }
 
   void _openAdminLatestStream(String deviceId) {
-    final sub = _db
-        .collection('devices')
-        .doc(deviceId)
-        .snapshots()
-        .listen((snap) {
+    final sub = _db.collection('devices').doc(deviceId).snapshots().listen((
+      snap,
+    ) {
       if (!snap.exists) return;
-      final data   = snap.data() as Map<String, dynamic>;
+      final data = snap.data() as Map<String, dynamic>;
       final latest = data['latest'] as Map<String, dynamic>?;
       if (latest == null) return;
       final readingId = latest['raw_reading_id'] as String? ?? '';
-      _allLatestReadings[deviceId] =
-          TrackerReading.fromLatest(deviceId, readingId, latest);
+      _allLatestReadings[deviceId] = TrackerReading.fromLatest(
+        deviceId,
+        readingId,
+        latest,
+      );
       notifyListeners();
     }, onError: (e) => _reportLoadError('admin latest reading ($deviceId)', e));
     _allLatestSubs[deviceId] = sub;
@@ -440,7 +498,10 @@ class AppDataStore extends ChangeNotifier {
     final uid = _auth.currentUser?.uid;
     if (uid == null) return;
     try {
-      await _db.collection('devices').doc(deviceId).update({'owner_id': uid});
+      await _db.collection('devices').doc(deviceId).update({
+        'owner_ids': FieldValue.arrayUnion([uid]),
+        'owner_id': uid,
+      });
     } catch (e) {
       _error = e.toString();
       notifyListeners();
@@ -449,8 +510,20 @@ class AppDataStore extends ChangeNotifier {
   }
 
   Future<void> unlinkTracker(String deviceId) async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
     try {
-      await _db.collection('devices').doc(deviceId).update({'owner_id': ''});
+      final ref = _db.collection('devices').doc(deviceId);
+      await _db.runTransaction((transaction) async {
+        final snapshot = await transaction.get(ref);
+        if (!snapshot.exists) return;
+        final ownerIds = TrackerInfo.ownerIdsFrom(snapshot.data()!)
+          ..remove(uid);
+        transaction.update(ref, {
+          'owner_ids': ownerIds,
+          'owner_id': ownerIds.isEmpty ? '' : ownerIds.first,
+        });
+      });
     } catch (e) {
       _error = e.toString();
       notifyListeners();
@@ -462,7 +535,7 @@ class AppDataStore extends ChangeNotifier {
 
   Future<void> fetchHistory(
     String deviceId, {
-    int  days         = 1,
+    int days = 1,
     bool forceRefresh = false,
   }) async {
     if (_historyCache.containsKey(deviceId) && !forceRefresh) return;
@@ -481,24 +554,27 @@ class AppDataStore extends ChangeNotifier {
           .limit(days * 300)
           .get();
 
-      final readings = snap.docs
-          .map((d) => TrackerReading.fromDocument(d))
-          .where((r) => r.timestamp.isAfter(from))
-          .toList()
-        ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+      final readings =
+          snap.docs
+              .map((d) => TrackerReading.fromDocument(d))
+              .where((r) => r.timestamp.isAfter(from))
+              .toList()
+            ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
 
       _historyCache[deviceId] = TrackerHistory(
-        deviceId:     deviceId,
-        readings:     readings,
+        deviceId: deviceId,
+        readings: readings,
         oldestCursor: snap.docs.isNotEmpty ? snap.docs.last : null,
-        hasMore:      snap.docs.length == days * 300,
-        from:         from,
-        to:           DateTime.now(),
+        hasMore: snap.docs.length == days * 300,
+        from: from,
+        to: DateTime.now(),
       );
 
       if (kDebugMode) {
-        print('[_fetchHistory] fetched ${snap.docs.length} docs for '
-              'tracker $deviceId (days=$days)');
+        print(
+          '[_fetchHistory] fetched ${snap.docs.length} docs for '
+          'tracker $deviceId (days=$days)',
+        );
         print('[_fetchHistory] processed ${readings.length} points');
       }
     } catch (e, st) {
@@ -530,7 +606,8 @@ class AppDataStore extends ChangeNotifier {
 
       if (existing.oldestCursor != null) {
         query = query.startAfterDocument(
-            existing.oldestCursor as DocumentSnapshot);
+          existing.oldestCursor as DocumentSnapshot,
+        );
       }
 
       final snap = await query.get();
@@ -544,12 +621,12 @@ class AppDataStore extends ChangeNotifier {
         ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
 
       _historyCache[deviceId] = existing.copyWith(
-        readings:     merged,
+        readings: merged,
         oldestCursor: snap.docs.isNotEmpty
             ? snap.docs.last
             : existing.oldestCursor,
         hasMore: snap.docs.length == days * 300,
-        from:    from,
+        from: from,
       );
     } catch (e, st) {
       _error = e.toString();

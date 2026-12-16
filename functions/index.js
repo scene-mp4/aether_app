@@ -64,14 +64,33 @@ exports.deleteUserAccount = onCall({ invoker: "public" }, async (request) => {
     uid = uid.trim();
 
     stage = "loading trackers";
-    const trackerSnapshot = await db.collection("devices")
-      .where("owner_id", "==", uid)
-      .get();
+    const [assignedSnapshot, legacySnapshot] = await Promise.all([
+      db.collection("devices").where("owner_ids", "array-contains", uid).get(),
+      db.collection("devices").where("owner_id", "==", uid).get(),
+    ]);
+    const trackerDocs = new Map();
+    for (const doc of [...assignedSnapshot.docs, ...legacySnapshot.docs]) {
+      trackerDocs.set(doc.id, doc);
+    }
     stage = "releasing trackers";
-    for (let offset = 0; offset < trackerSnapshot.docs.length; offset += 500) {
+    const trackers = [...trackerDocs.values()];
+    for (let offset = 0; offset < trackers.length; offset += 500) {
       const batch = db.batch();
-      trackerSnapshot.docs.slice(offset, offset + 500).forEach((doc) => {
-        batch.update(doc.ref, { owner_id: "" });
+      trackers.slice(offset, offset + 500).forEach((doc) => {
+        const data = doc.data();
+        const ownerIds = Array.isArray(data.owner_ids)
+          ? data.owner_ids.filter((ownerId) => typeof ownerId === "string")
+          : [];
+        if (typeof data.owner_id === "string" &&
+            data.owner_id !== "" &&
+            !ownerIds.includes(data.owner_id)) {
+          ownerIds.unshift(data.owner_id);
+        }
+        const remainingOwners = ownerIds.filter((ownerId) => ownerId !== uid);
+        batch.update(doc.ref, {
+          owner_ids: remainingOwners,
+          owner_id: remainingOwners[0] || "",
+        });
       });
       await batch.commit();
     }
@@ -445,27 +464,25 @@ async function sendAlertIfNeeded(deviceId, deviceName, computed, pushEnabled, cr
   }
 
   // FIX: fetch devDoc inside the function so it's in scope
-  const devDoc  = await db.collection('devices').doc(deviceId).get();
-  const ownerId = devDoc.data()?.owner_id;
-  if (!ownerId) {
+  const devDoc = await db.collection('devices').doc(deviceId).get();
+  const deviceData = devDoc.data();
+  const ownerIds = [
+    ...new Set([
+      ...(Array.isArray(deviceData?.owner_ids) ? deviceData.owner_ids : []),
+      deviceData?.owner_id,
+    ].filter((ownerId) => typeof ownerId === "string" && ownerId !== "")),
+  ];
+  if (ownerIds.length === 0) {
     console.log(`[FCM] No owner for ${deviceId} — skipping`);
     return;
   }
 
   // Cooldown check — only send if last alert was more than 30 min ago
-  const lastAlert  = devDoc.data()?.last_alert_sent?.toDate();
+  const lastAlert  = deviceData?.last_alert_sent?.toDate();
   const now        = new Date();
   const thirtyMins = 30 * 60 * 1000;
   if (lastAlert && (now - lastAlert) < thirtyMins) {
     console.log(`[FCM] Cooldown active for ${deviceId} — skipping`);
-    return;
-  }
-
-  // Get owner's FCM tokens from Firestore
-  const userDoc = await db.collection('users').doc(ownerId).get();
-  const tokens  = userDoc.data()?.fcm_tokens ?? [];
-  if (tokens.length === 0) {
-    console.log(`[FCM] No FCM tokens for user ${ownerId} — skipping`);
     return;
   }
 
@@ -481,65 +498,74 @@ async function sendAlertIfNeeded(deviceId, deviceName, computed, pushEnabled, cr
     body  = `${deviceName}: PM2.5 at ${computed.pm25_ugm3.toFixed(1)} µg/m³ — air quality unhealthy`;
   }
 
-  // Update cooldown timestamp before sending
-  await db.collection('devices').doc(deviceId).update({
-    last_alert_sent: new Date(),
-  });
-
-  // Send to all registered devices for this user
-  const response = await getMessaging().sendEachForMulticast({
-    tokens,
-    notification: { title, body },
-    android: {
-      priority: computed.co_alert ? 'high' : 'normal',
-      notification: { channelId: 'aether_alerts' },
-    },
-    apns: {
-      payload: {
-        aps: { sound: 'default', 'content-available': 1 },
-      },
-    },
-  });
-
-  console.log(`[FCM] Alert sent to ${tokens.length} device(s) for ${deviceId}`);
-  console.log(`[FCM] Success: ${response.successCount} Failed: ${response.failureCount}`);
-
-  // Remove stale tokens (NotRegistered = app uninstalled or token rotated)
-  const tokensToRemove = [];
-  response.responses.forEach((resp, i) => {
-    if (!resp.success) {
-      console.error(`[FCM] Token ${i} failed: ${resp.error?.message}`);
-      if (resp.error?.code === 'messaging/registration-token-not-registered') {
-        tokensToRemove.push(tokens[i]);
-      }
+  let cooldownUpdated = false;
+  for (const ownerId of ownerIds) {
+    const userRef = db.collection('users').doc(ownerId);
+    const userDoc = await userRef.get();
+    const tokens = userDoc.data()?.fcm_tokens ?? [];
+    if (tokens.length === 0) {
+      console.log(`[FCM] No FCM tokens for user ${ownerId} — skipping`);
+      continue;
     }
-  });
-  if (tokensToRemove.length > 0) {
-    const { FieldValue } = require('firebase-admin/firestore');
-    await db.collection('users').doc(ownerId).update({
-      fcm_tokens: FieldValue.arrayRemove(...tokensToRemove),
-    });
-    console.log(`[FCM] Removed ${tokensToRemove.length} stale token(s)`);
-  }
 
-  // Write notification record to Firestore so in-app screen can show it.
-  // ownerId is defined above in this function — it is in scope here.
-  try {
-    await db.collection('users').doc(ownerId).collection('notifications').add({
-      title:        title,
-      message:      body,
-      type:         computed.co_alert   ? 'co_alert'
-                  : computed.pm25_alert ? 'pm25_alert'
-                  : 'aqi_alert',
-      tracker_id:   deviceId,
-      tracker_name: deviceName,
-      iaqi:         computed.iaqi,
-      is_read:      false,
-      created_at:   new Date(),
+    if (!cooldownUpdated) {
+      await db.collection('devices').doc(deviceId).update({
+        last_alert_sent: new Date(),
+      });
+      cooldownUpdated = true;
+    }
+
+    const response = await getMessaging().sendEachForMulticast({
+      tokens,
+      notification: { title, body },
+      android: {
+        priority: computed.co_alert ? 'high' : 'normal',
+        notification: { channelId: 'aether_alerts' },
+      },
+      apns: {
+        payload: {
+          aps: { sound: 'default', 'content-available': 1 },
+        },
+      },
     });
-    console.log(`[Notifications] Record written for user ${ownerId}`);
-  } catch (e) {
-    console.error(`[Notifications] Failed to write record: ${e.message}`);
+
+    console.log(`[FCM] Alert sent to ${tokens.length} device(s) for ${ownerId}`);
+    console.log(`[FCM] Success: ${response.successCount} Failed: ${response.failureCount}`);
+
+    const tokensToRemove = [];
+    response.responses.forEach((resp, i) => {
+      if (!resp.success) {
+        console.error(`[FCM] Token ${i} failed: ${resp.error?.message}`);
+        if (resp.error?.code === 'messaging/registration-token-not-registered') {
+          tokensToRemove.push(tokens[i]);
+        }
+      }
+    });
+    if (tokensToRemove.length > 0) {
+      const { FieldValue } = require('firebase-admin/firestore');
+      await userRef.update({
+        fcm_tokens: FieldValue.arrayRemove(...tokensToRemove),
+      });
+      console.log(`[FCM] Removed ${tokensToRemove.length} stale token(s)`);
+    }
+
+    try {
+      await userRef.collection('notifications').add({
+        title,
+        message: body,
+        type: computed.co_alert ? 'co_alert'
+          : computed.pm25_alert ? 'pm25_alert'
+          : 'aqi_alert',
+        tracker_id: deviceId,
+        tracker_name: deviceName,
+        iaqi: computed.iaqi,
+        is_read: false,
+        created_at: new Date(),
+      });
+      console.log(`[Notifications] Record written for user ${ownerId}`);
+    } catch (e) {
+      console.error(`[Notifications] Failed to write record for ${ownerId}: ${e.message}`);
+    }
   }
 }
 
