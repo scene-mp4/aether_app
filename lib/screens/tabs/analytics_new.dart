@@ -131,6 +131,66 @@ class _PredictionResult {
   );
 }
 
+// ═══════════════════════════════════════════════════════════════════════════════
+// PREDICTED AQI
+//
+// Uses the same formula as the Cloud Function (index.js: calculatePM25AQI,
+// calculateCompositeIAQI, getAQILabel), so a forecast AQI and a measured AQI
+// are directly comparable. Inputs:
+//   PM2.5 : the validated next-hour forecast
+//   CO    : the current reading (persistence, as validated)
+//   CO2   : the current reading (not in the public datasets, so not validated)
+// NH3 is not forecast, so it is left out.
+// The accuracy of this AQI forecast is shown in the validation card.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+int _pm25ToAqi(double pm25) {
+  if (pm25 <= 0) return 0;
+  final c = (pm25 * 10).floorToDouble() / 10; // EPA truncates PM2.5 to 0.1
+  const bp = <List<double>>[
+    [0.0, 12.0, 0, 50],
+    [12.1, 35.4, 51, 100],
+    [35.5, 55.4, 101, 150],
+    [55.5, 150.4, 151, 200],
+    [150.5, 250.4, 201, 300],
+    [250.5, 350.4, 301, 400],
+    [350.5, 500.4, 401, 500],
+  ];
+  for (final b in bp) {
+    if (c >= b[0] && c <= b[1]) {
+      return (((b[3] - b[2]) / (b[1] - b[0])) * (c - b[0]) + b[2]).round();
+    }
+  }
+  return 500;
+}
+
+class _AqiEstimate {
+  final int    aqi;
+  final String label;
+  final String driver; // pollutant that sets the AQI
+  final Color  color;
+  const _AqiEstimate(this.aqi, this.label, this.driver, this.color);
+}
+
+_AqiEstimate _estimateAqi({
+  required double pm25,
+  required double co,
+  required double co2,
+}) {
+  final iPm  = _pm25ToAqi(pm25).toDouble();
+  final iCo  = min(max(co,  0.0) / 200  * 500, 500.0);
+  final iCo2 = min(max(co2, 0.0) / 5000 * 500, 500.0);
+  final top  = max(iPm, max(iCo, iCo2));
+  final driver = top == iPm ? 'PM2.5' : (top == iCo ? 'CO' : 'CO\u2082');
+  final aqi = top.round();
+  if (aqi <= 50)  return _AqiEstimate(aqi, 'Good',                           driver, const Color(0xFF22C55E));
+  if (aqi <= 100) return _AqiEstimate(aqi, 'Moderate',                       driver, const Color(0xFFEAB308));
+  if (aqi <= 150) return _AqiEstimate(aqi, 'Unhealthy for Sensitive Groups', driver, const Color(0xFFF97316));
+  if (aqi <= 200) return _AqiEstimate(aqi, 'Unhealthy',                      driver, const Color(0xFFEF4444));
+  if (aqi <= 300) return _AqiEstimate(aqi, 'Very Unhealthy',                 driver, const Color(0xFFA855F7));
+  return _AqiEstimate(aqi, 'Hazardous', driver, const Color(0xFF991B1B));
+}
+
 /// Stage 1 — Weighted Moving Average
 /// Weights: oldest reading = 1, newest = n (linear ramp).
 /// Returns a smoothed list of the same length as [values].
@@ -459,30 +519,6 @@ class _AnalyticsNewPageState extends State<AnalyticsNewPage> {
           ? Icons.trending_down
           : Icons.trending_flat;
 
-  // ── Overall risk derived from predictions ─────────────────────────────────
-  String _overallRisk(List<_PredictionResult> p) {
-    if (p.length < 4) return 'No data';
-    final co   = p[3].predicted;
-    final pm25 = p[1].predicted;
-    final co2  = p[4].predicted;
-    if (co > 35 || pm25 > 150) return 'Very Polluted';
-    if (co > 9  || pm25 > 55)  return 'Polluted';
-    if (co2 > 1500 || pm25 > 35) return 'Moderate';
-    return 'Good';
-  }
-
-  Color _riskColor(String risk) {
-    switch (risk) {
-      case 'Good':          return const Color(0xFF22C55E);
-      case 'Moderate':      return const Color(0xFFEAB308);
-      case 'Polluted':      return const Color(0xFFF97316);
-      case 'Very Polluted': return const Color(0xFFEF4444);
-      case 'Severely Polluted': return const Color(0xFFA855F7);
-      case 'Hazardous':     return const Color(0xFF991B1B);
-      default:              return const Color(0xFF94A3B8);
-    }
-  }
-
   // ── Build predictions from AppDataStore ──────────────────────────────────
   List<_PredictionResult> _buildPredictions(
       AppDataStore store, List<TrackerInfo> trackers) {
@@ -592,8 +628,6 @@ class _AnalyticsNewPageState extends State<AnalyticsNewPage> {
       builder: (context, store, _) {
         final trackers    = store.trackers;
         final predictions = _buildPredictions(store, trackers);
-        final risk        = _overallRisk(predictions);
-        final riskColor   = _riskColor(risk);
 
         // Trigger history fetch for any tracker that doesn't have it yet
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -665,7 +699,7 @@ class _AnalyticsNewPageState extends State<AnalyticsNewPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _buildRiskBanner(risk, riskColor, predictions),
+                        _buildAqiBanner(predictions),
                         const SizedBox(height: 12),
                         _buildHowToUseCard(),
                         const SizedBox(height: 12),
@@ -745,10 +779,35 @@ class _AnalyticsNewPageState extends State<AnalyticsNewPage> {
     );
   }
 
-  // ── Risk banner ───────────────────────────────────────────────────────────
-  Widget _buildRiskBanner(
-      String risk, Color color, List<_PredictionResult> preds) {
-    final reliable = preds.any((p) => p.reliable);
+  // ── Predicted AQI banner ──────────────────────────────────────────────────
+  Widget _buildAqiBanner(List<_PredictionResult> preds) {
+    final noData = preds.length < 5 ||
+        (preds[1].nowValue == 0 && preds[3].nowValue == 0 && preds[4].nowValue == 0);
+    if (noData) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: _cardSurfaceColor,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFF94A3B8).withValues(alpha: 0.5)),
+        ),
+        child: Text('Predicted AQI — no data yet',
+            style: TextStyle(
+                color: _secondaryTextColor,
+                fontWeight: FontWeight.bold,
+                fontSize: 14)),
+      );
+    }
+
+    final reliable = preds[1].reliable;
+    final co2Now   = preds[4].nowValue;
+    final now  = _estimateAqi(
+        pm25: preds[1].nowValue, co: preds[3].nowValue, co2: co2Now);
+    final next = _estimateAqi(
+        pm25: preds[1].predicted, co: preds[3].predicted, co2: co2Now);
+    final color = next.color;
+    final delta = next.aqi - now.aqi;
+
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -758,41 +817,63 @@ class _AnalyticsNewPageState extends State<AnalyticsNewPage> {
           color: color.withValues(alpha: _isDark ? 0.55 : 0.4),
         ),
       ),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            risk == 'Good'
-                ? Icons.check_circle_outline
-                : Icons.warning_amber_rounded,
-            color: color,
-            size: 22,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Predicted Risk Level — $risk',
+          Text('Predicted AQI — next hour',
+              style: TextStyle(
+                  color: _secondaryTextColor,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12)),
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Text('${next.aqi}',
+                  style: TextStyle(
+                      color: color,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 34,
+                      height: 1.0)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(next.label,
                     style: TextStyle(
                         color: color,
                         fontWeight: FontWeight.bold,
-                        fontSize: 14)),
-                const SizedBox(height: 4),
-                Text(
-                  reliable
-                      ? 'Pollutant forecasts based on recent sensor readings. '
-                        'Tap any card below to see the full 1-hour chart.'
-                      : 'Not enough history data for a reliable forecast yet. '
-                        'Showing current readings only. '
-                        'Check back after more readings are collected.',
-                  style: TextStyle(
-                      color: color.withOpacity(0.8),
-                      fontSize: 12,
-                      height: 1.35),
+                        fontSize: 15)),
+              ),
+              if (reliable)
+                Icon(
+                  delta > 0
+                      ? Icons.trending_up
+                      : delta < 0
+                          ? Icons.trending_down
+                          : Icons.trending_flat,
+                  color: _trendColor(
+                      delta > 0 ? 'rising' : delta < 0 ? 'falling' : 'stable'),
+                  size: 22,
                 ),
-              ],
-            ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Now: ${now.aqi} (${now.label})  ·  Driven by ${next.driver}',
+            style: TextStyle(
+                color: _primaryTextColor, fontSize: 12, height: 1.35),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            reliable
+                ? 'Built from the PM2.5 forecast plus the current CO and CO\u2082 '
+                  'readings, using the same formula as the tracker\u2019s AQI. '
+                  'NH\u2083 is not forecast. Tap any card below for the full '
+                  '1-hour chart.'
+                : 'Not enough hourly history yet (the forecast needs 17 '
+                  'consecutive hours), so this is the current AQI. Check back '
+                  'after more readings are collected.',
+            style: TextStyle(
+                color: _secondaryTextColor, fontSize: 11, height: 1.35),
           ),
         ],
       ),
@@ -861,23 +942,23 @@ class _AnalyticsNewPageState extends State<AnalyticsNewPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Risk Level Guide',
+          Text('AQI Class Guide',
               style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.bold,
                   color: _primaryTextColor)),
           const SizedBox(height: 12),
-          _guideRow(const Color(0xFF22C55E), 'Good',
+          _guideRow(const Color(0xFF22C55E), 'Good (AQI 0\u201350)',
               'All pollutant levels are within safe ranges. Normal monitoring is sufficient.'),
-          _guideRow(const Color(0xFFEAB308), 'Moderate',
+          _guideRow(const Color(0xFFEAB308), 'Moderate (51\u2013100)',
               'Levels are slightly elevated. Sensitive residents should be monitored.'),
-          _guideRow(const Color(0xFFF97316), 'Polluted',
+          _guideRow(const Color(0xFFF97316), 'Unhealthy for Sensitive Groups (101\u2013150)',
               'Air quality is deteriorating. Consider improving ventilation soon.'),
-          _guideRow(const Color(0xFFEF4444), 'Very Polluted',
+          _guideRow(const Color(0xFFEF4444), 'Unhealthy (151\u2013200)',
               'Air quality is poor. Move sensitive residents and increase ventilation immediately.'),
-          _guideRow(const Color(0xFFA855F7), 'Severely Polluted',
+          _guideRow(const Color(0xFFA855F7), 'Very Unhealthy (201\u2013300)',
               'Severely degraded. Evacuate sensitive residents. Alert medical staff.'),
-          _guideRow(const Color(0xFF991B1B), 'Hazardous',
+          _guideRow(const Color(0xFF991B1B), 'Hazardous (301+)',
               'Emergency conditions. Evacuate everyone immediately and contact emergency services.'),
           const SizedBox(height: 8),
           Text(
@@ -1324,35 +1405,67 @@ class _MLValidationCardState extends State<_MLValidationCard> {
     [0, 0, 0, 0],
     [0, 0, 0, 0],
   ];
-  // Row-normalised confusion matrices for the pooled anchored model on the
-  // held-out hours of all regions combined (each row sums to ~1, so the
-  // diagonal is the recall for that class). Read from the Colab figure
-  // "Normalized AQI Classification Confusion Matrices (Test Data)".
+  // Six-class row-normalised confusion matrices on the held-out hours of all
+  // regions combined (rows = actual class, columns = forecast class; the
+  // diagonal is the recall for that class). Classes are the same six used by
+  // the rest of the app (AQI 50 / 100 / 150 / 200 / 300). Produced by
+  // aether_ml_validation_multi_aqi.py for the model the app actually ships:
+  // PM2.5 and PM10 use the learned model; CO and O3 use the current reading.
+  // Predicted AQI (PM2.5 forecast + CO current reading, composite AQI).
+  static const List<List<double>> _cmAqiAll = [
+    [0.68, 0.31, 0.01, 0.00, 0.00, 0.00],
+    [0.06, 0.81, 0.12, 0.01, 0.00, 0.00],
+    [0.00, 0.18, 0.64, 0.17, 0.00, 0.00],
+    [0.00, 0.01, 0.11, 0.84, 0.04, 0.00],
+    [0.00, 0.00, 0.00, 0.19, 0.74, 0.06],
+    [0.00, 0.00, 0.00, 0.01, 0.20, 0.78],
+  ];
+  // PM2.5 - learned model.
   static const List<List<double>> _cmPm25All = [
-    [0.67, 0.31, 0.01, 0.00],
-    [0.06, 0.81, 0.12, 0.01],
-    [0.00, 0.18, 0.65, 0.17],
-    [0.00, 0.01, 0.08, 0.91],
+    [0.67, 0.31, 0.01, 0.00, 0.00, 0.00],
+    [0.06, 0.81, 0.12, 0.01, 0.00, 0.00],
+    [0.00, 0.18, 0.65, 0.17, 0.00, 0.00],
+    [0.00, 0.01, 0.11, 0.84, 0.04, 0.00],
+    [0.00, 0.00, 0.00, 0.19, 0.74, 0.06],
+    [0.00, 0.00, 0.00, 0.01, 0.20, 0.79],
   ];
+  // PM10 - learned model.
   static const List<List<double>> _cmPm10All = [
-    [0.86, 0.14, 0.00, 0.00],
-    [0.06, 0.88, 0.06, 0.00],
-    [0.00, 0.18, 0.73, 0.08],
-    [0.00, 0.01, 0.18, 0.80],
+    [0.86, 0.14, 0.00, 0.00, 0.00, 0.00],
+    [0.06, 0.88, 0.06, 0.00, 0.00, 0.00],
+    [0.00, 0.18, 0.73, 0.08, 0.00, 0.00],
+    [0.00, 0.02, 0.28, 0.61, 0.08, 0.02],
+    [0.00, 0.01, 0.05, 0.36, 0.43, 0.15],
+    [0.00, 0.01, 0.02, 0.08, 0.20, 0.69],
   ];
+  // CO - current reading (persistence).
   static const List<List<double>> _cmCoAll = [
-    [1.00, 0.00, 0.00, 0.00],
-    [0.20, 0.76, 0.02, 0.01],
-    [0.16, 0.32, 0.14, 0.39],
-    [0.11, 0.09, 0.09, 0.71],
+    [1.00, 0.00, 0.00, 0.00, 0.00, 0.00],
+    [0.26, 0.72, 0.01, 0.00, 0.00, 0.00],
+    [0.11, 0.27, 0.23, 0.11, 0.20, 0.07],
+    [0.06, 0.22, 0.25, 0.19, 0.25, 0.03],
+    [0.09, 0.14, 0.04, 0.12, 0.45, 0.15],
+    [0.04, 0.07, 0.02, 0.05, 0.35, 0.47],
   ];
+  // O3 - current reading (persistence).
   static const List<List<double>> _cmO3All = [
-    [0.99, 0.01, 0.00, 0.00],
-    [0.19, 0.61, 0.18, 0.02],
-    [0.06, 0.16, 0.51, 0.27],
-    [0.03, 0.03, 0.10, 0.85],
+    [0.99, 0.01, 0.00, 0.00, 0.00, 0.00],
+    [0.30, 0.59, 0.10, 0.01, 0.00, 0.00],
+    [0.08, 0.29, 0.52, 0.11, 0.00, 0.00],
+    [0.04, 0.06, 0.31, 0.53, 0.07, 0.00],
+    [0.00, 0.00, 0.03, 0.15, 0.77, 0.05],
+    [0.01, 0.00, 0.00, 0.00, 0.19, 0.80],
   ];
-  static const _classNames = ['Good', 'Moderate', 'Unhealthy', 'Hazardous'];
+  static const _classNames = [
+    'Good',
+    'Moderate',
+    'Unhealthy-SG',
+    'Unhealthy',
+    'Very Unhealthy',
+    'Hazardous',
+  ];
+  // Short headers so six columns fit on a phone screen.
+  static const _classShort = ['Good', 'Mod.', 'USG', 'Unh.', 'V.Unh.', 'Haz.'];
 
   @override
   Widget build(BuildContext context) {
@@ -1409,66 +1522,101 @@ class _MLValidationCardState extends State<_MLValidationCard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                _heading('PREDICTED AQI'),
+                _para('The AQI forecast is built from the forecast pollutant '
+                    'values, then placed in one of the six AQI classes used '
+                    'across the app. It is scored against the AQI that was '
+                    'really recorded the next hour, on held-out hours from all '
+                    'regions combined.'),
+                _table(
+                  ['Method', 'Accuracy', 'Within 1 class', 'Not-Good recall'],
+                  [
+                    ['Forecast', '76.9%', '99.0%', '97.8%'],
+                    ['Current reading', '77.6%', '99.0%', '97.1%'],
+                  ],
+                  flex: [4, 3, 3, 3],
+                ),
+                const SizedBox(height: 8),
+                Text('Predicted AQI',
+                    style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: _ink)),
+                const SizedBox(height: 4),
+                _confusionMatrix(_cmAqiAll, normalized: true),
                 _heading('OVERALL METRICS FOR EACH POLLUTANT'),
                 _para('Accuracy is how often the forecast landed in the correct '
-                    'Good / Moderate / Unhealthy / Hazardous band. Not-Good '
-                    'recall is the share of hours that were really above Good '
-                    'that the forecast also flagged. Both are on held-out hours '
-                    'from all regions combined.'),
+                    'AQI class. Within 1 class counts a forecast that is at '
+                    'most one class off. Not-Good recall is the share of hours '
+                    'that were really above Good that the forecast also '
+                    'flagged.'),
                 _table(
-                  ['Pollutant', 'Accuracy', 'Not-Good recall'],
+                  ['Pollutant', 'Accuracy', 'Within 1', 'Not-Good recall'],
                   [
-                    ['PM2.5', '80.1%', '97.8%'],
-                    ['PM10', '84.6%', '96.2%'],
-                    ['CO', '99.3%', '80.1%'],
-                    ['O₃', '97.3%', '86.8%'],
+                    ['PM2.5', '76.9%', '99.0%', '97.8%'],
+                    ['PM10', '82.7%', '99.3%', '96.2%'],
+                    ['CO', '99.5%', '100.0%', '74.9%'],
+                    ['O₃', '97.5%', '99.8%', '79.9%'],
                   ],
-                  flex: [3, 3, 3],
+                  flex: [3, 3, 3, 3],
                 ),
+                _para('PM2.5 and PM10 use the learned model. CO and O₃ use the '
+                    'current reading as the forecast, because the learned model '
+                    'did not beat it for those two.'),
                 _heading('CONFUSION MATRICES FOR ALL REGIONS'),
-                _para('The confusion matrices below show the confusion matrix for the validation done on the 5 data sets for PM2.5 and PM10. Red cells show mistakes made by the model compared to real data, while blue cells the amount of data that the model was able to successfully predict.'),
-                const Text('PM2.5 - 80.1% Overall Accuracy',
-                    style: TextStyle(
+                _para('Each row is the true class and each column is what was '
+                    'forecast. Blue cells on the diagonal are correct forecasts; '
+                    'red cells are mistakes. Columns: Mod. = Moderate, USG = '
+                    'Unhealthy for Sensitive Groups, Unh. = Unhealthy, V.Unh. = '
+                    'Very Unhealthy, Haz. = Hazardous.'),
+                Text('PM2.5 (learned model)',
+                    style: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
                         color: _ink)),
                 const SizedBox(height: 4),
                 _confusionMatrix(_cmPm25All, normalized: true),
                 const SizedBox(height: 10),
-                const Text('PM10  - 84.6% Overall Accuracy',
-                    style: TextStyle(
+                Text('PM10 (learned model)',
+                    style: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
                         color: _ink)),
                 const SizedBox(height: 4),
                 _confusionMatrix(_cmPm10All, normalized: true),
                 const SizedBox(height: 10),
-                const Text('CO  - 99.3% Overall Accuracy',
-                    style: TextStyle(
+                Text('CO (current reading)',
+                    style: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
                         color: _ink)),
                 const SizedBox(height: 4),
                 _confusionMatrix(_cmCoAll, normalized: true),
                 const SizedBox(height: 10),
-                const Text('O₃  - 97.3% Overall Accuracy',
-                    style: TextStyle(
+                Text('O₃ (current reading)',
+                    style: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
                         color: _ink)),
                 const SizedBox(height: 4),
                 _confusionMatrix(_cmO3All, normalized: true),
                 _heading('LIMITS'),
-                _bullet('The learned correction is only slightly better than the '
-                    'simple guess. The finding is that a simple method holds up '
-                    'across very different regions.'),
+                _bullet('The forecast is about as accurate as the simple guess '
+                    '"next hour = this hour" (AQI accuracy 76.9% vs 77.6%). '
+                    'The finding is that a simple method holds up across very '
+                    'different regions, and almost every miss is only one '
+                    'class off.'),
                 _bullet('A model trained on Manila data alone did better in '
                     'Manila (PM2.5 R² 0.963 vs 0.885), so learning from each '
                     "tracker's own history is the natural next step."),
                 _bullet('The Metro Manila dataset appears to be modelled rather '
                     'than sensor data, and covers one month.'),
                 _bullet('Very few CO hours reach Unhealthy in any dataset (most '
-                    'come from a single station), so CO could not be balanced.'),
+                    'come from a single station), so CO could not be balanced '
+                    'and its upper rows are unreliable. CO and O₃ accuracy is '
+                    'high mainly because nearly every hour is Good.'),
+                _bullet('NH₃ and CO₂ are not in the public datasets, so the AQI '
+                    'validation uses PM2.5 and CO only.'),
                 _bullet('Models were trained on hourly data, so a forecast needs '
                     '17 consecutive hours of tracker readings.'),
               ],
@@ -1509,12 +1657,12 @@ class _MLValidationCardState extends State<_MLValidationCard> {
     return Column(children: [
       Row(children: [
         cell('Actual / Forecast', fg: _muted, flex: 3),
-        for (final c in _classNames) cell(c, fg: _muted, bold: true),
+        for (final c in _classShort) cell(c, fg: _muted, bold: true),
       ]),
-      for (int i = 0; i < 4; i++)
+      for (int i = 0; i < cm.length; i++)
         Row(children: [
-          cell(_classNames[i], fg: _muted, bold: true, flex: 3),
-          for (int j = 0; j < 4; j++)
+          cell(_classShort[i], fg: _muted, bold: true, flex: 3),
+          for (int j = 0; j < cm[i].length; j++)
             () {
               final v = cm[i][j];
               final diag = i == j;
