@@ -1409,9 +1409,25 @@ class _MLValidationCardState extends State<_MLValidationCard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                _heading('OVERALL METRICS FOR EACH POLLUTANT'),
+                _para('Accuracy is how often the forecast landed in the correct '
+                    'Good / Moderate / Unhealthy / Hazardous band. Not-Good '
+                    'recall is the share of hours that were really above Good '
+                    'that the forecast also flagged. Both are on held-out hours '
+                    'from all regions combined.'),
+                _table(
+                  ['Pollutant', 'Accuracy', 'Not-Good recall'],
+                  [
+                    ['PM2.5', '80.1%', '97.8%'],
+                    ['PM10', '84.6%', '96.2%'],
+                    ['CO', '99.3%', '80.1%'],
+                    ['O₃', '97.3%', '86.8%'],
+                  ],
+                  flex: [3, 3, 3],
+                ),
                 _heading('CONFUSION MATRICES FOR ALL REGIONS'),
                 _para('The confusion matrices below show the confusion matrix for the validation done on the 5 data sets for PM2.5 and PM10. Red cells show mistakes made by the model compared to real data, while blue cells the amount of data that the model was able to successfully predict.'),
-                const Text('PM2.5',
+                const Text('PM2.5 - 80.1% Overall Accuracy',
                     style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
@@ -1419,7 +1435,7 @@ class _MLValidationCardState extends State<_MLValidationCard> {
                 const SizedBox(height: 4),
                 _confusionMatrix(_cmPm25All, normalized: true),
                 const SizedBox(height: 10),
-                const Text('PM10',
+                const Text('PM10  - 84.6% Overall Accuracy',
                     style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
@@ -1427,7 +1443,7 @@ class _MLValidationCardState extends State<_MLValidationCard> {
                 const SizedBox(height: 4),
                 _confusionMatrix(_cmPm10All, normalized: true),
                 const SizedBox(height: 10),
-                const Text('CO',
+                const Text('CO  - 99.3% Overall Accuracy',
                     style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
@@ -1435,7 +1451,7 @@ class _MLValidationCardState extends State<_MLValidationCard> {
                 const SizedBox(height: 4),
                 _confusionMatrix(_cmCoAll, normalized: true),
                 const SizedBox(height: 10),
-                const Text('O₃',
+                const Text('O₃  - 97.3% Overall Accuracy',
                     style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
