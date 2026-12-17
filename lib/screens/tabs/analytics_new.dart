@@ -858,23 +858,23 @@ class _AnalyticsNewPageState extends State<AnalyticsNewPage> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Now: ${now.aqi} (${now.label})  ·  Driven by ${next.driver}',
+            'Now: ${now.aqi} (${now.label})',
             style: TextStyle(
                 color: _primaryTextColor, fontSize: 12, height: 1.35),
           ),
           const SizedBox(height: 4),
-          Text(
-            reliable
-                ? 'Built from the PM2.5 forecast plus the current CO and CO\u2082 '
-                  'readings, using the same formula as the tracker\u2019s AQI. '
-                  'NH\u2083 is not forecast. Tap any card below for the full '
-                  '1-hour chart.'
-                : 'Not enough hourly history yet (the forecast needs 17 '
-                  'consecutive hours), so this is the current AQI. Check back '
-                  'after more readings are collected.',
-            style: TextStyle(
-                color: _secondaryTextColor, fontSize: 11, height: 1.35),
-          ),
+          // Text(
+          //   reliable
+          //       ? 'Built from the PM2.5 forecast plus the current CO and CO\u2082 '
+          //         'readings, using the same formula as the tracker\u2019s AQI. '
+          //         'NH\u2083 is not forecast. Tap any card below for the full '
+          //         '1-hour chart.'
+          //       : 'Not enough hourly history yet (the forecast needs 17 '
+          //         'consecutive hours), so this is the current AQI. Check back '
+          //         'after more readings are collected.',
+          //   style: TextStyle(
+          //       color: _secondaryTextColor, fontSize: 11, height: 1.35),
+          // ),
         ],
       ),
     );
@@ -1600,25 +1600,25 @@ class _MLValidationCardState extends State<_MLValidationCard> {
                         color: _ink)),
                 const SizedBox(height: 4),
                 _confusionMatrix(_cmO3All, normalized: true),
-                _heading('LIMITS'),
-                _bullet('The forecast is about as accurate as the simple guess '
-                    '"next hour = this hour" (AQI accuracy 76.9% vs 77.6%). '
-                    'The finding is that a simple method holds up across very '
-                    'different regions, and almost every miss is only one '
-                    'class off.'),
-                _bullet('A model trained on Manila data alone did better in '
-                    'Manila (PM2.5 R² 0.963 vs 0.885), so learning from each '
-                    "tracker's own history is the natural next step."),
-                _bullet('The Metro Manila dataset appears to be modelled rather '
-                    'than sensor data, and covers one month.'),
-                _bullet('Very few CO hours reach Unhealthy in any dataset (most '
-                    'come from a single station), so CO could not be balanced '
-                    'and its upper rows are unreliable. CO and O₃ accuracy is '
-                    'high mainly because nearly every hour is Good.'),
-                _bullet('NH₃ and CO₂ are not in the public datasets, so the AQI '
-                    'validation uses PM2.5 and CO only.'),
-                _bullet('Models were trained on hourly data, so a forecast needs '
-                    '17 consecutive hours of tracker readings.'),
+                // _heading('LIMITS'),
+                // _bullet('The forecast is about as accurate as the simple guess '
+                //     '"next hour = this hour" (AQI accuracy 76.9% vs 77.6%). '
+                //     'The finding is that a simple method holds up across very '
+                //     'different regions, and almost every miss is only one '
+                //     'class off.'),
+                // _bullet('A model trained on Manila data alone did better in '
+                //     'Manila (PM2.5 R² 0.963 vs 0.885), so learning from each '
+                //     "tracker's own history is the natural next step."),
+                // _bullet('The Metro Manila dataset appears to be modelled rather '
+                //     'than sensor data, and covers one month.'),
+                // _bullet('Very few CO hours reach Unhealthy in any dataset (most '
+                //     'come from a single station), so CO could not be balanced '
+                //     'and its upper rows are unreliable. CO and O₃ accuracy is '
+                //     'high mainly because nearly every hour is Good.'),
+                // _bullet('NH₃ and CO₂ are not in the public datasets, so the AQI '
+                //     'validation uses PM2.5 and CO only.'),
+                // _bullet('Models were trained on hourly data, so a forecast needs '
+                //     '17 consecutive hours of tracker readings.'),
               ],
             ),
           ),
