@@ -264,13 +264,12 @@ void setup() {
     NULL,
     RESET_PROVISIONED
   );
-
-  syncTime();
 }
 
 
 void loop() {
-  pollPMS5003();        
+  pollPMS5003();
+  syncTime();        
   unsigned long now = millis();
 
   static unsigned long lastCountdownMillis = 0;
